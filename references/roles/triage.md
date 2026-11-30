@@ -67,7 +67,7 @@ Read `$RUN/current-decisions.md` when supplied and preserve explicit fix, declin
 [{"id":"finding-1","revision":1,"action":"defer","reason":"Optional cleanup outside the requested behavior","evidence":"Caller probe shows the requested path passes; owner deferred cleanup"}]
 ```
 
-Actions are `fix`, `decline`, and `defer`. Keep the same revision and record unchanged when repeating it. Record fix completion as evidence in a higher revision; do not turn a completed fix into a decline. The router includes the latest decisions in implementer, reviewer, and triage inputs and in the cumulative final review package. The full source files retain the history.
+Actions are `fix`, `decline`, and `defer`. Do not re-emit a decision you are not changing: when a later review raises it again, cite its existing id in the row. If you do re-emit it at the same revision, keep `action` and `reason` exactly as they were; only new evidence may differ, and the router keeps every distinct evidence string with its source. A changed action or reason needs a higher revision. Record fix completion as evidence in a higher revision; do not turn a completed fix into a decline. The router includes the latest decisions in implementer, reviewer, and triage inputs and in the cumulative final review package. The full source files retain the history.
 
 ## Spec calls — NEEDS_DECISION
 

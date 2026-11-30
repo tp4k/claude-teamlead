@@ -871,30 +871,35 @@ def case_gate_names_production_code_no_stream_reviewer_saw(tmp: Path) -> None:
     (run / "briefs").mkdir()
     for rnd in (1, 2):
         (run / "briefs" / f"impl-ws1-r{rnd}.md").write_text("brief\n")
-    (run / "verifier-r1.md").write_text(f"OUTCOME: PASS\nhead: {reviewed}\n")
+    # The router accepts a backticked head; so must the gate.
+    (run / "verifier-r1.md").write_text(f"OUTCOME: PASS\nhead: `{reviewed}`\n")
     for axis in ("code", "security"):
         (run / f"review-r1-{axis}.md").write_text("APPROVED\n")
     (run / "triage-r1.md").write_text("Verdict: APPROVED\n")
 
-    def gate_prompt(*extra: str) -> str:
+    def gate_prompt(*extra: str) -> str | None:
+        """PROMPT.md, or None when packaging failed: absence proves nothing then."""
         shutil.rmtree(tmp / "pkg", ignore_errors=True)
         out, proc = package(tmp, run, base, *extra)
         prompt = out / "PROMPT.md"
-        return prompt.read_text() if prompt.is_file() else proc.stderr
+        ok = proc.returncode == 0 and prompt.is_file()
+        return prompt.read_text() if ok else None
 
     (repo / "tests").mkdir()
     (repo / "tests" / "test_a.py").write_text("assert True\n")
+    # git quotes a non-ASCII name unless asked for raw paths.
+    (repo / "tests" / "t\u00e9st.py").write_text("assert True\n")
     git(repo, "add", "tests")
     git(repo, "commit", "-qm", "gate round: tests only")
+    p = gate_prompt("--final-gate")
     check("a gate round that changed only tests adds no section",
-          "Changes no stream reviewer saw" not in gate_prompt("--final-gate"),
-          "")
+          p is not None and "Changes no stream reviewer saw" not in p, str(p)[:300])
     (repo / "app.py").write_text("query = 'select'\n")
     git(repo, "add", "app.py")
     git(repo, "commit", "-qm", "gate round: claim SQL")
     (run / "verifier-r2.md").write_text(
         f"OUTCOME: PASS\nhead: {git(repo, 'rev-parse', 'HEAD').strip()}\n")
-    prompt = gate_prompt("--final-gate")
+    prompt = gate_prompt("--final-gate") or ""
     section = prompt.split("## Changes no stream reviewer saw", 1)[-1]
     section = section.split("\n## ", 1)[0]
     check("the gate names each axis's last reviewed HEAD and the production delta",
@@ -904,8 +909,9 @@ def case_gate_names_production_code_no_stream_reviewer_saw(tmp: Path) -> None:
           and "perf" not in section.split("Security:")[0]
           and "Security: trust boundaries" in section,
           section[:900])
+    p = gate_prompt()
     check("a stream review package carries no such section",
-          "Changes no stream reviewer saw" not in gate_prompt(), "")
+          p is not None and "Changes no stream reviewer saw" not in p, str(p)[:300])
 
 
 def opus_line(proc: subprocess.CompletedProcess[str]) -> str:

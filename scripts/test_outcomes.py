@@ -315,6 +315,9 @@ class Outcomes(unittest.TestCase):
         for name, found in rows.items():
             records = [{"id": i, "revision": 1, "action": a, "reason": r,
                         "evidence": e} for i, a, r, e in found]
+            if name == "triage-gate-r2.md":
+                # An extra field is not part of the decision's identity.
+                records[0]["review_axis"] = "code"
             w.put(name, "```decision-records\n" + json.dumps(records) + "\n```\n")
         decided = {d["id"]: d for d in current_brief.decisions(w.run)}
         self.assertEqual(len(decided), 3)

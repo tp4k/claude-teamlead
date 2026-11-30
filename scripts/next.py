@@ -81,6 +81,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import current_brief
+import mutate
 import run_metrics
 import workflow_profile
 import archive_reports
@@ -112,7 +113,7 @@ MUTATION = re.compile(r"^MUTATION:\s*(PASS|FAIL)\b", re.M)
 DOCS_FIXED = re.compile(r"DOCS_FIXED\s+rows=\d+\s+commit=([0-9a-fA-F]{7,40})")
 TERMINAL = re.compile(r"^\S+\s+(done|failed):\s*(.*?)\s*$")
 RECOMMENDED = re.compile(r"recommended:\s*(.+)")
-SNAPSHOT_HEAD = re.compile(r"^head:\s*`?([0-9a-f]{7,40})\b", re.M)
+SNAPSHOT_HEAD = run_state.SNAPSHOT_HEAD
 CANNOT_ROW = re.compile(r"→\s*CANNOT_RUN\(([^)\n]*)\)")
 ABSENT = re.compile(r"^absent at base:\s*`?([^`]+?)`?\s*$")
 BASELINE_ROW = re.compile(r"^(.*?)\s*→\s*(?:exit\s+(\d+)|TIMEOUT)\b")
@@ -549,7 +550,7 @@ class Router:
         """What this stream needs next, or None once it is settled."""
         r = self.r
         rnd = r.round_of(ws)
-        if rnd > 1 and self.reverify(ws, rnd - 1):
+        if not self.reverify(ws, rnd) and rnd > 1 and self.reverify(ws, rnd - 1):
             rnd -= 1
         if rnd > 1 and cap_reached(rnd - 1, r.cap):
             raise Halt(self.cap_msg(rnd - 1))
@@ -657,20 +658,30 @@ class Router:
     def reverify(self, ws: int, rnd: int) -> bool:
         """Re-verify round `rnd` after the user accepted its survivors.
 
-        Only before the router's own rework brief has a report: the failed
-        verifier and mutation reports are archived with that brief, and the
-        rework it counted is taken back.
+        Only while no writer has touched the tree since that verifier: either
+        the cap halted before a rework brief, or the router's own rework brief
+        has no report, HEAD is still the verified head and the tree is clean.
+        The failed reports are archived with that brief, and the rework it
+        counted is taken back.
         """
         nxt = self.r.brief(ws, rnd + 1)
         mut = self.r.phase_file("mutation", ws, rnd)
         ver = self.r.phase_file("verifier", ws, rnd)
         eq = self.run / f"equivalents-ws{ws}.json"
-        if (not (nxt.exists() and mut and ver and eq.exists())
-                or self.r.report(ws, rnd + 1) is not None
-                or "Written by next.py" not in nxt.read_text(errors="replace")
+        if (not (mut and ver and eq.exists())
                 or self.mutation(ws, rnd) != "FAIL"
-                or eq.stat().st_mtime_ns <= mut.stat().st_mtime_ns
-                or self.equivalents(ws) is None):
+                or eq.stat().st_mtime_ns <= mut.stat().st_mtime_ns):
+            return False
+        if nxt.exists():
+            seen = SNAPSHOT_HEAD.search(ver.read_text(errors="replace"))
+            if (self.r.report(ws, rnd + 1) is not None
+                    or "Written by next.py" not in nxt.read_text(errors="replace")
+                    or not seen or self.resolve(seen.group(1)) != self.head()
+                    or self.git("status", "--porcelain")[1]):
+                return False
+        elif not cap_reached(rnd, self.r.cap):
+            return False
+        if self.equivalents(ws) is None:
             return False
         try:
             archive = archive_reports.archive_reports(self.run, [ver, mut])
@@ -816,15 +827,12 @@ class Router:
         if not ws or not path.exists():  # no waivers for coordinator fixes
             return None
         try:
-            entries = json.loads(path.read_text())
-        except ValueError as exc:
-            raise Halt(f"{path.name} is not JSON: {exc}") from exc
+            entries = mutate.load_equivalents(str(path))
+        except mutate.UsageError as exc:
+            raise Halt(str(exc)) from exc
         log = self.r.text("decisions-log.md")
-        for i, e in enumerate(entries if isinstance(entries, list) else [None]):
-            decision = e.get("decision") if isinstance(e, dict) else None
-            if not isinstance(decision, str) or not decision.strip():
-                raise Halt(f"{path.name} entry {i} has no `decision`")
-            if decision.strip() not in log:
+        for i, e in enumerate(entries):
+            if e["decision"].strip() not in log:
                 raise Halt(f"{path.name} entry {i}: its decision is not in "
                            "decisions-log.md; only a logged user decision waives "
                            "a mutant")

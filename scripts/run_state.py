@@ -37,6 +37,8 @@ import workflow_profile
 from wait_for import ROUTING, routing_line
 
 AXES = ("code", "security", "perf")
+# A verifier report's `head:` line, with or without backticks.
+SNAPSHOT_HEAD = re.compile(r"^head:\s*`?([0-9a-f]{7,40})\b", re.M)
 SETTING_OF = {"security": "securityReview", "perf": "perfReview"}
 WS_HEADING = re.compile(r"^##\s+WS-(\d+)\b", re.M)
 

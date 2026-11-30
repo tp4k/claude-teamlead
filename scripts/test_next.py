@@ -726,6 +726,9 @@ def case_accepted_equivalent_mutant_reverifies_the_same_round(tmp: Path) -> None
     w.pin_base()
     w.report(1, 1, [w.commit("work")])
     w.verifier(1, 1, "FAIL")
+    verified = w.head()
+    with (w.run / "verifier-r1.md").open("a") as f:
+        f.write(f"head: `{verified}`\n")
     w.mutation(1, 1, ok=False)
     r = w.step()
     check("setup: a survivor sends round 1 to rework",
@@ -746,7 +749,32 @@ def case_accepted_equivalent_mutant_reverifies_the_same_round(tmp: Path) -> None
     check("a waiver whose decision is not in decisions-log.md halts",
           r.code == 1 and "decisions-log.md" in r.out and not r.kinds(), r.detail())
     w.put("decisions-log.md", "# Decisions log\n\n- D-7 accept: user, 2026-11-30\n")
+    w.put("equivalents-ws1.json", json.dumps([dict(waived[0], reason=" ")]))
     os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    r = w.step("--redo")
+    check("a waiver entry mutate.py would reject halts before anything is archived",
+          r.code == 1 and "reason" in r.out and not r.kinds()
+          and not (w.run / "report-history").exists(), r.detail())
+    w.put("equivalents-ws1.json", json.dumps(waived))
+    os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    (w.repo / "scratch.py").write_text("y = 1\n")
+    r = w.step("--redo")
+    check("a dirty tree means the rework writer started: no re-verify",
+          r.kinds() == ["teamlead:implementer"]
+          and not (w.run / "report-history").exists(), r.detail())
+    (w.repo / "scratch.py").unlink()
+    w.commit("rework in progress")
+    r = w.step("--redo")
+    check("a HEAD past the verified head means the writer started: no re-verify",
+          r.kinds() == ["teamlead:implementer"]
+          and not (w.run / "report-history").exists(), r.detail())
+    subprocess.run(["git", "-C", str(w.repo), "reset", "-q", "--hard", verified],
+                   check=True)
+    w.report(1, 2, [])
+    r = w.step("--redo")
+    check("a rework report means the writer ran: no re-verify",
+          not (w.run / "report-history").exists(), r.detail())
+    (w.run / "implementer-ws1-r2.md").unlink()
     r = w.step("--redo")
     p = (r.prompts("teamlead:verifier") or [""])[0]
     mutate = next((ln for ln in p.splitlines() if "mutate.py" in ln), "")
@@ -762,6 +790,33 @@ def case_accepted_equivalent_mutant_reverifies_the_same_round(tmp: Path) -> None
           and not any(e.get("kind") == "rework" for e in events),
           r.detail() + f" archived={archived} events={events}")
 
+
+
+def case_accepted_equivalent_mutant_reverifies_at_the_cap(tmp: Path) -> None:
+    w = World(tmp, cap=1)
+    w.pin_base()
+    w.report(1, 1, [w.commit("work")])
+    w.verifier(1, 1, "FAIL")
+    w.mutation(1, 1, ok=False)
+    w.step()
+    w.report(1, 2, [w.commit("rework")])
+    w.verifier(1, 2, "FAIL")
+    w.mutation(1, 2, ok=False)
+    r = w.step()
+    check("setup: a survivor at the cap halts with no next brief",
+          r.code == 1 and "cap" in r.out
+          and not (w.run / "briefs/impl-ws1-r3.md").exists(), r.detail())
+    w.put("decisions-log.md", "# Decisions log\n\n- D-7 accept: user, 2026-11-30\n")
+    eq = w.put("equivalents-ws1.json", json.dumps([
+        {"file": "app.py", "op": "delete-line", "line_text": "x = 2", "mutated": "",
+         "reason": "dead store", "decision": "D-7 accept"}]))
+    mut = w.run / "mutation-r2.md"
+    os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    r = w.step("--redo")
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    check("an accepted survivor at the cap re-verifies that round instead of halting",
+          r.code == 0 and r.kinds() == ["teamlead:verifier"]
+          and "--equivalents" in p and "verifier-r2.md" in r.out, r.detail())
 
 def case_mutation_fail_routes_to_rework(tmp: Path) -> None:
     w = World(tmp / "survivor")
@@ -2062,6 +2117,7 @@ CASES = [
     case_probes_file_reaches_the_mutation_gate,
     case_review_after_a_verifier_fail_covers_the_unreviewed_round,
     case_accepted_equivalent_mutant_reverifies_the_same_round,
+    case_accepted_equivalent_mutant_reverifies_at_the_cap,
     case_implementer_files_use_the_ws_name,
     case_tags_default_to_yes_and_validator_upgrades,
     case_baseline_failures_leave_the_mutation_gate,

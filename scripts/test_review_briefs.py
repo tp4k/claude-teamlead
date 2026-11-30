@@ -101,6 +101,14 @@ class ReviewBriefTests(unittest.TestCase):
         self.assertIn("rounds 2-3 never reached review", code)
         self.assertIn("the rows in $RUN/triage-r1.md still apply.", code)
 
+    def test_legacy_report_name_reaches_the_inputs_line(self) -> None:
+        self.config("off", "off")
+        (self.rundir / "implementer-r1.md").write_text("report\n")
+        write_briefs(self.rundir, 1, 1, TAGS, "abc", "")
+        code = (self.briefs / "review-r1-code.md").read_text()
+        self.assertIn("$RUN/implementer-r1.md,", code)
+        self.assertNotIn("implementer-ws1-r1.md", code)
+
     def test_resolved_option_beats_task_flag(self) -> None:
         # The options card turned security back on after --no-security-review.
         (self.rundir / "task.md").write_text(

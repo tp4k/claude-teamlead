@@ -263,9 +263,30 @@ def case_equivalent_mutants(tmp: Path) -> None:
     code, out, err = mutate(twin, "--cmd", TEST_CMD, "--commits", commit,
                             "--equivalents", write_equivalents(twin, both))
     verdict, n = summary(out)
-    check("an entry matching two mutants is ambiguous and waives neither",
-          code == 1 and n.get("equivalent") == 0 and "ambiguous (2 mutants)" in out,
+    check("an entry matching two lines is ambiguous and waives neither",
+          code == 1 and n.get("equivalent") == 0 and "ambiguous (2 lines" in out,
           out + err)
+
+    # The twin predates the stream, so only one mutant is in scope: the
+    # waiver still must not land on a line the user may not have judged.
+    old = Repo(tmp / "old-twin")
+    old.append("lib.py", "\ndef old(n):\n    return n < 10\n")
+    old.commit("base: an older twin")
+    commit = old.stream(WEAK_TEST)
+    code, out, err = mutate(old, "--cmd", TEST_CMD, "--commits", commit,
+                            "--equivalents", write_equivalents(old, both))
+    verdict, n = summary(out)
+    check("a twin line outside the round's scope still makes the entry ambiguous",
+          code == 1 and n.get("equivalent") == 0 and "ambiguous (2 lines" in out,
+          out + err)
+
+    code, out, err = mutate(repo, "--cmd", TEST_CMD, "--commits", repo.git(
+        "rev-parse", "HEAD").strip(), "--equivalents", write_equivalents(
+            repo, [waiver("lt->le", "return n <= 11"), both[1]]))
+    verdict, n = summary(out)
+    check("an entry whose mutated text differs is unused and waives nothing",
+          code == 1 and n.get("equivalent") == 1
+          and "unused (no mutant matches)" in out, out + err)
 
     probe = Repo(tmp / "probe")
     commit = probe.stream(WEAK_TEST)

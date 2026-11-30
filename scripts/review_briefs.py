@@ -76,6 +76,8 @@ def brief(run: Run, ws: int, rnd: int, axis: str, how: str, tag: str,
           commits: str, settled: str) -> str:
     root = paths.plugin_root()
     infix = run.infix(ws)
+    # A legacy one-stream run may only have implementer-rN.md.
+    report = run.report(ws, rnd) or Path(f"implementer-ws{ws}-r{rnd}.md")
     infix_line = (
         "Several workstreams share this run: use the ws<N>- infix." if run.multi
         else "One workstream in this run: no ws<N>- infix."
@@ -86,7 +88,7 @@ def brief(run: Run, ws: int, rnd: int, axis: str, how: str, tag: str,
         f"Axis: {axis}. Workstream: WS-{ws} ({ws_name(run, ws)}). Round: {rnd}. "
         f"{infix_line}",
         f"Inputs: $RUN/plan.md ## WS-{ws}, $RUN/briefs/impl-ws{ws}-r{rnd}.md, "
-        f"$RUN/implementer-ws{ws}-r{rnd}.md, $RUN/verifier-{infix}r{rnd}.md, "
+        f"$RUN/{report.name}, $RUN/verifier-{infix}r{rnd}.md, "
         f"$RUN/mutation-{infix}r{rnd}.md, $RUN/task.md, CLAUDE.md.",
         f"Review standard: {root}/references/review-standard.md. "
         f"Commits: {commits}.",

@@ -80,8 +80,8 @@ def decisions(run: Path) -> list[dict]:
                 where = source.relative_to(run).as_posix()
                 item = versions.setdefault(key, {"record": row, "sources": [],
                                                  "evidence": []})
-                if ({k: v for k, v in item["record"].items() if k != "evidence"}
-                        != {k: v for k, v in row.items() if k != "evidence"}):
+                if ((item["record"]["action"], item["record"]["reason"])
+                        != (row["action"], row["reason"])):
                     raise ValueError(f"conflicting decision revision: {key}")
                 item["sources"].append(where)
                 if all(row["evidence"] != e for e, _ in item["evidence"]):

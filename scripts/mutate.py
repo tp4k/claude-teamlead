@@ -457,12 +457,23 @@ def load_equivalents(path: str) -> list[dict]:
     return data
 
 
-def match_equivalents(entries: list[dict], candidates: list[Mutant]
+def match_equivalents(repo: str, entries: list[dict], candidates: list[Mutant]
                       ) -> tuple[dict[Mutant, dict], list[tuple[dict, str]]]:
-    """Waived mutant → its entry, and every entry with its match status."""
+    """Waived mutant → its entry, and every entry with its match status.
+
+    The accepted line must be unique in its file, not only in this round's
+    scope: otherwise a waiver carried to a later round could land on a twin
+    line the user never judged.
+    """
     waived: dict[Mutant, dict] = {}
     status: list[tuple[dict, str]] = []
     for e in entries:
+        path = Path(repo) / e["file"]
+        text = read_text(path) if path.is_file() else ""
+        twins = sum(ln.strip() == e["line_text"].strip() for ln in text.splitlines())
+        if twins > 1:
+            status.append((e, f"ambiguous ({twins} lines with this text)"))
+            continue
         hits = [m for m in candidates
                 if m.file == e["file"] and m.label == e["op"]
                 and m.original.strip() == e["line_text"].strip()
@@ -710,7 +721,7 @@ def run(args: argparse.Namespace) -> int:
     queue = probes + candidates[:max(args.max_generic, 0)]
     nothing = not queue and not candidates
     # Matched against every candidate, so a sampled-out twin still makes it ambiguous.
-    waived, status = match_equivalents(entries, candidates)
+    waived, status = match_equivalents(repo, entries, candidates)
     note = nothing_mutable_note(repo, scope) if nothing else ""
     _signalled.clear()
     old_handlers = {s: signal.signal(s, on_signal)

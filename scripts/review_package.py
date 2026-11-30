@@ -618,8 +618,7 @@ def unreviewed_axes(run_dir: Path | None, repo: Path, head: str) -> list[str]:
             k = next((k for k in range(newest, 0, -1)
                       if r.phase_file("review", ws, k, f"-{axis}")), 0)
             ver = r.phase_file("verifier", ws, k) if k else None
-            m = ver and re.search(r"^head:\s*([0-9a-f]{7,40})\b",
-                                  ver.read_text(errors="replace"), re.M)
+            m = ver and run_state.SNAPSHOT_HEAD.search(ver.read_text(errors="replace"))
             if not m:
                 continue
             seen = m.group(1)
@@ -628,9 +627,9 @@ def unreviewed_axes(run_dir: Path | None, repo: Path, head: str) -> list[str]:
                 out.append(f"{where}, a commit this repository no longer has: "
                            "treat the whole diff as unreviewed on this axis")
                 continue
-            names = git(repo, "diff", "--name-only", f"{seen}..{head}")
-            prod = [f for f in names.splitlines()
-                    if mutate.exempt_file(str(repo), f) is None]
+            names = git(repo, "diff", "-z", "--name-only", f"{seen}..{head}")
+            prod = [f for f in names.split("\0")
+                    if f and mutate.exempt_file(str(repo), f) is None]
             if prod:
                 out.append(f"{where}; production files changed since: "
                            + ", ".join(f"`{f}`" for f in prod))

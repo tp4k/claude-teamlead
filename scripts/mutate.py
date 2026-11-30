@@ -5,6 +5,7 @@ Usage: python3 mutate.py --repo <worktree> --base <sha> --cmd "<test command>"
            (--commits <sha> [<sha> ...] | --files <path> [<path> ...])
            [--probes <probes.json>] [--check-cmd "<cmd with {file}>"]
            [--max-generic 20] [--time-box 600] [--out <report.md>]
+           [--equivalents <equivalents.json>]
 
 The verifier runs this after every brief command passes and while every
 repository writer is idle. Before any mutant the test command runs once on the
@@ -53,11 +54,22 @@ Results: KILLED (test command failed), SURVIVED (it passed), INVALID (the mutant
 does not parse: stdlib `compile()` for `.py`, or `--check-cmd` exiting non-zero),
 UNCLASSIFIED (a non-`.py` mutant failed and no `--check-cmd` could say whether
 it parses: never counted killed, not a gate failure), NOT RUN (the time box ran
-out: never counted killed), NOT APPLIED (probe text absent).
+out: never counted killed), NOT APPLIED (probe text absent), EQUIVALENT (a
+survivor the user accepted as equivalent: not a gate failure).
+
+Equivalent mutants: `--equivalents` is a JSON list of {"file", "op",
+"line_text", "mutated", "reason", "decision"}: the generic mutant's file, op,
+original line and mutated line (both compared without surrounding whitespace;
+`mutated` is "" for delete-line), why no test can kill it, and the user's
+decision. An entry must match exactly one generic mutant among all candidates,
+sampled or not: one that matches several is `ambiguous` and one that matches
+none is `unused`, and neither waives anything. Probes are never waivable. A
+matched mutant still runs: a survivor becomes EQUIVALENT, a kill stays KILLED.
+The report lists every entry with its status, reason and decision.
 
 The last stdout line is
 `MUTATION: PASS|FAIL killed=<n> survived=<n> invalid=<n> unclassified=<n>
-not_run=<n> not_applied=<n>` on one line.
+not_run=<n> not_applied=<n> equivalent=<n>` on one line.
 Exit 0 PASS, 1 FAIL (any survivor or unapplied probe), 2 usage error (including
 neither or both of `--commits` / `--files`, or a probe file that is not a
 tracked regular file), 3 cannot run (dirty tree at start, the test command
@@ -115,6 +127,7 @@ POLL_SECONDS = 0.1
 
 KILLED, SURVIVED, INVALID = "KILLED", "SURVIVED", "INVALID"
 UNCLASSIFIED, NOT_RUN, NOT_APPLIED = "UNCLASSIFIED", "NOT RUN", "NOT APPLIED"
+EQUIVALENT = "EQUIVALENT"
 
 Repl = Union[str, Callable[["re.Match[str]"], str]]
 
@@ -151,6 +164,7 @@ class Mutant:
     new: str = ""  # probes: replacement
     replacement: Optional[str] = None  # generic: the whole new line, "" deletes
     is_probe: bool = False
+    original: str = ""  # generic: the line before mutation, without its ending
 
 
 class Terminated(BaseException):
@@ -390,7 +404,8 @@ def generic_mutants(repo: str, scope: dict[str, set[int]],
                 continue
             for idx, (op, text) in enumerate(generic_mutations(body)):
                 replacement = "" if op == DELETE_LINE else text + ending
-                mutant = Mutant(path, number, op, replacement=replacement)
+                mutant = Mutant(path, number, op, replacement=replacement,
+                                original=body)
                 keyed.append((sample_key(path, number), path, number, idx, mutant))
     keyed.sort(key=lambda row: row[:4])
     return [row[4] for row in keyed[:max(cap, 0)]]
@@ -420,6 +435,45 @@ def load_probes(path: str, repo: str) -> list[Mutant]:
         probes.append(Mutant(item["file"], 0, item["probe"], old=item["old"],
                              new=item["new"], is_probe=True))
     return probes
+
+
+EQUIVALENT_KEYS = ("file", "op", "line_text", "mutated", "reason", "decision")
+
+
+def load_equivalents(path: str) -> list[dict]:
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise UsageError(f"--equivalents {path}: {exc}") from exc
+    if not isinstance(data, list):
+        raise UsageError(f"--equivalents {path}: expected a JSON list")
+    for i, item in enumerate(data):
+        if not (isinstance(item, dict)
+                and all(isinstance(item.get(k), str) for k in EQUIVALENT_KEYS)
+                and all(item[k].strip() for k in EQUIVALENT_KEYS if k != "mutated")):
+            raise UsageError(f"--equivalents {path}: entry {i} needs string "
+                             + "/".join(EQUIVALENT_KEYS)
+                             + " (only mutated may be empty)")
+    return data
+
+
+def match_equivalents(entries: list[dict], candidates: list[Mutant]
+                      ) -> tuple[dict[Mutant, dict], list[tuple[dict, str]]]:
+    """Waived mutant → its entry, and every entry with its match status."""
+    waived: dict[Mutant, dict] = {}
+    status: list[tuple[dict, str]] = []
+    for e in entries:
+        hits = [m for m in candidates
+                if m.file == e["file"] and m.label == e["op"]
+                and m.original.strip() == e["line_text"].strip()
+                and (m.replacement or "").strip() == e["mutated"].strip()]
+        if len(hits) == 1:
+            waived[hits[0]] = e
+            status.append((e, f"matches {hits[0].file}:{hits[0].line}"))
+        else:
+            status.append((e, f"ambiguous ({len(hits)} mutants)" if hits
+                           else "unused (no mutant matches)"))
+    return waived, status
 
 
 def mutated_text(text: str, m: Mutant) -> Optional[str]:
@@ -558,13 +612,19 @@ def describe(row: Row) -> str:
     return f"{row.result}  {where}  {kind}={one_line(m.label)}"
 
 
+def cell(text: str) -> str:
+    return one_line(text).replace("|", "\\|")
+
+
 def write_report(path: str, rows: list[Row], summary: str,
-                 note: str = "") -> None:
+                 note: str = "", waivers: Optional[list[str]] = None) -> None:
     lines = ["| file | line | op / probe | result |", "|---|---|---|---|"]
     for r in rows:
         m = r.mutant
         label = m.label.replace("|", "\\|").replace("\n", " ")
         lines.append(f"| {m.file} | {m.line or '-'} | {label} | {r.result} |")
+    if waivers:
+        lines += ["", "## Equivalent mutants", "", *waivers]
     tail = f"{note}\n\n{summary}" if note else summary
     Path(path).write_text("\n".join(lines) + f"\n\n{tail}\n")
 
@@ -586,12 +646,13 @@ def nothing_mutable_note(repo: str, scope: dict[str, set[int]]) -> str:
 
 def summarize(rows: list[Row]) -> tuple[str, int]:
     count = {r: sum(1 for row in rows if row.result == r)
-             for r in (KILLED, SURVIVED, INVALID, UNCLASSIFIED, NOT_RUN, NOT_APPLIED)}
+             for r in (KILLED, SURVIVED, INVALID, UNCLASSIFIED, NOT_RUN, NOT_APPLIED,
+                       EQUIVALENT)}
     failed = count[SURVIVED] > 0 or count[NOT_APPLIED] > 0
     line = (f"MUTATION: {'FAIL' if failed else 'PASS'} killed={count[KILLED]} "
             f"survived={count[SURVIVED]} invalid={count[INVALID]} "
             f"unclassified={count[UNCLASSIFIED]} not_run={count[NOT_RUN]} "
-            f"not_applied={count[NOT_APPLIED]}")
+            f"not_applied={count[NOT_APPLIED]} equivalent={count[EQUIVALENT]}")
     return line, EXIT_FAIL if failed else EXIT_PASS
 
 
@@ -607,6 +668,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--max-generic", type=int, default=DEFAULT_MAX_GENERIC)
     p.add_argument("--time-box", type=float, default=DEFAULT_TIME_BOX)
     p.add_argument("--out")
+    p.add_argument("--equivalents")
     args = p.parse_args(argv)
     if bool(args.commits) == bool(args.files):
         p.error("give exactly one of --commits or --files")
@@ -636,6 +698,7 @@ def run(args: argparse.Namespace) -> int:
             print("cannot run: the working tree is not clean", file=sys.stderr)
             return EXIT_CANNOT_RUN
         probes = load_probes(args.probes, repo) if args.probes else []
+        entries = load_equivalents(args.equivalents) if args.equivalents else []
         scope = stream_lines(repo, base, args.commits, args.files)
     except GitError as exc:
         print(f"usage error: {exc}", file=sys.stderr)
@@ -643,14 +706,17 @@ def run(args: argparse.Namespace) -> int:
     except UsageError as exc:
         print(f"usage error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    queue = probes + generic_mutants(repo, scope, args.max_generic)
-    nothing = not queue and not generic_mutants(repo, scope, 1)
+    candidates = generic_mutants(repo, scope, sys.maxsize)
+    queue = probes + candidates[:max(args.max_generic, 0)]
+    nothing = not queue and not candidates
+    # Matched against every candidate, so a sampled-out twin still makes it ambiguous.
+    waived, status = match_equivalents(entries, candidates)
     note = nothing_mutable_note(repo, scope) if nothing else ""
     _signalled.clear()
     old_handlers = {s: signal.signal(s, on_signal)
                     for s in (signal.SIGTERM, signal.SIGINT)}
     try:
-        return run_queue(repo, queue, args, note)
+        return run_queue(repo, queue, args, note, waived, status)
     finally:
         for s, handler in old_handlers.items():
             signal.signal(s, handler)
@@ -677,7 +743,9 @@ def unmutated_failure(repo: str, args: argparse.Namespace,
 
 
 def run_queue(repo: str, queue: list[Mutant], args: argparse.Namespace,
-              note: str = "") -> int:
+              note: str = "", waived: Optional[dict[Mutant, dict]] = None,
+              status: Optional[list[tuple[dict, str]]] = None) -> int:
+    waived = waived or {}
     deadline = time.monotonic() + args.time_box
     rows: list[Row] = []
     try:
@@ -696,6 +764,8 @@ def run_queue(repo: str, queue: list[Mutant], args: argparse.Namespace,
                     print(describe(rows[-1]), flush=True)
                     continue
                 done, result = evaluate(repo, m, args, deadline)
+                if result == SURVIVED and m in waived:
+                    result = EQUIVALENT
                 rows.append(Row(done, result))
                 print(describe(rows[-1]), flush=True)
             exit_if_signalled()
@@ -709,8 +779,20 @@ def run_queue(repo: str, queue: list[Mutant], args: argparse.Namespace,
         if report_leftover(repo):
             return EXIT_CANNOT_RUN
         summary, code = summarize(rows)
+        results = {row.mutant: row.result for row in rows}
+        waivers = []
+        for e, how in status or []:
+            hit = next((m for m, w in waived.items() if w is e), None)
+            if hit is not None:
+                how += f", {results.get(hit, 'not sampled')}"
+            waivers.append(f"- {cell(e['file'])} op={cell(e['op'])} "
+                           f"`{cell(e['line_text'].strip())}`: {how}. "
+                           f"Reason: {cell(e['reason'])}. "
+                           f"Decision: {cell(e['decision'])}.")
         if args.out:
-            write_report(args.out, rows, summary, note)
+            write_report(args.out, rows, summary, note, waivers)
+        for line in waivers:
+            print(f"equivalent: {line[2:]}")
         if note:
             print(note)
         print(summary)

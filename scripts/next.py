@@ -549,6 +549,8 @@ class Router:
         """What this stream needs next, or None once it is settled."""
         r = self.r
         rnd = r.round_of(ws)
+        if rnd > 1 and self.reverify(ws, rnd - 1):
+            rnd -= 1
         if rnd > 1 and cap_reached(rnd - 1, r.cap):
             raise Halt(self.cap_msg(rnd - 1))
         self.log_earlier_decisions(ws, rnd)
@@ -651,6 +653,35 @@ class Router:
             return False
         m = SNAPSHOT_HEAD.search(ver.read_text(errors="replace"))
         return bool(m) and self.resolve(m.group(1)) != self.head()
+
+    def reverify(self, ws: int, rnd: int) -> bool:
+        """Re-verify round `rnd` after the user accepted its survivors.
+
+        Only before the router's own rework brief has a report: the failed
+        verifier and mutation reports are archived with that brief, and the
+        rework it counted is taken back.
+        """
+        nxt = self.r.brief(ws, rnd + 1)
+        mut = self.r.phase_file("mutation", ws, rnd)
+        ver = self.r.phase_file("verifier", ws, rnd)
+        eq = self.run / f"equivalents-ws{ws}.json"
+        if (not (nxt.exists() and mut and ver and eq.exists())
+                or self.r.report(ws, rnd + 1) is not None
+                or "Written by next.py" not in nxt.read_text(errors="replace")
+                or self.mutation(ws, rnd) != "FAIL"
+                or eq.stat().st_mtime_ns <= mut.stat().st_mtime_ns
+                or self.equivalents(ws) is None):
+            return False
+        try:
+            archive = archive_reports.archive_reports(self.run, [ver, mut])
+        except (OSError, ValueError) as exc:
+            raise Halt(f"cannot archive {ver.name} for a re-verify: {exc}") from exc
+        assert archive is not None
+        for brief in (nxt, nxt.with_name(f"current-ws{ws}-r{rnd + 1}.md")):
+            if brief.exists():
+                brief.rename(archive / brief.name)
+        run_metrics.drop_event(self.run, "rework", f"ws{ws}-r{rnd + 1}")
+        return True
 
     def rework(self, ws: int, rnd: int, rep: Path, ver: Path) -> Need | None:
         """A failed gate is a rework: write the brief, then the round after."""
@@ -779,9 +810,29 @@ class Router:
         return run_state.first(self.run / f"probes-ws{ws}-r{rnd}.json",
                                self.run / f"probes-{self.r.tag(ws, rnd)}.json")
 
+    def equivalents(self, ws: int) -> Path | None:
+        """The user-accepted equivalent mutants, once every decision is logged."""
+        path = self.run / f"equivalents-ws{ws}.json"
+        if not ws or not path.exists():  # no waivers for coordinator fixes
+            return None
+        try:
+            entries = json.loads(path.read_text())
+        except ValueError as exc:
+            raise Halt(f"{path.name} is not JSON: {exc}") from exc
+        log = self.r.text("decisions-log.md")
+        for i, e in enumerate(entries if isinstance(entries, list) else [None]):
+            decision = e.get("decision") if isinstance(e, dict) else None
+            if not isinstance(decision, str) or not decision.strip():
+                raise Halt(f"{path.name} entry {i} has no `decision`")
+            if decision.strip() not in log:
+                raise Halt(f"{path.name} entry {i}: its decision is not in "
+                           "decisions-log.md; only a logged user decision waives "
+                           "a mutant")
+        return path
+
     def verifier_commands(self, cmd: str, check: str, base: str, commits: list[str],
-                          out: Path, reds: list[str],
-                          probes: Path | None = None) -> list[str]:
+                          out: Path, reds: list[str], probes: Path | None = None,
+                          equivalents: Path | None = None) -> list[str]:
         lines: list[str] = []
         if reds:
             lines.append(f"{self.script('red_freeze.py')} --repo {q(self.repo)} "
@@ -791,6 +842,7 @@ class Router:
             f"--cmd {shlex.quote(cmd)} --commits {' '.join(commits)}"
             + (f" --check-cmd {shlex.quote(check)}" if check else "")
             + (f" --probes {q(probes)}" if probes else "")
+            + (f" --equivalents {q(equivalents)}" if equivalents else "")
             + f" --out {q(out)}")
         return lines
 
@@ -800,7 +852,8 @@ class Router:
                         labels: list[str]) -> str:
         base = self.base()
         steps = self.verifier_commands(commands, check, base, commits,
-                                       mutation_out, reds, self.probes(ws, rnd))
+                                       mutation_out, reds, self.probes(ws, rnd),
+                                       self.equivalents(ws))
         n = 1
         extra: list[str] = []
         if reds:

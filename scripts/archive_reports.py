@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 REPORT = re.compile(
-    r"(?:(?:verifier|triage)(?:-ws\d+)?-r\d+"
+    r"(?:(?:verifier|triage|mutation)(?:-ws\d+)?-r\d+"
     r"|review(?:-ws\d+)?-r\d+-(?:code|security|perf))\.md"
 )
 

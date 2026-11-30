@@ -118,6 +118,16 @@ def event(run: Path, kind: str, ident: str, cause: str, evidence: str) -> None:
     save(run, data)
 
 
+def drop_event(run: Path, kind: str, ident: str) -> None:
+    """Take back an event whose cause was withdrawn, e.g. a re-verified rework."""
+    if not (run / "metrics.json").exists():
+        return
+    data = read(run)
+    data["events"] = [e for e in data["events"]
+                      if (e["kind"], e["id"]) != (kind, ident)]
+    save(run, data)
+
+
 def totals(run: Path) -> dict:
     if not (run / "metrics.json").exists():
         return {key: None for key in ("seconds", "cached", "uncached", "output",

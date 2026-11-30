@@ -123,8 +123,10 @@ def mutate(repo: Repo, *args: str, env: dict[str, str] | None = None,
 
 SUMMARY = re.compile(r"^MUTATION: (PASS|FAIL) killed=(\d+) survived=(\d+) "
                      r"invalid=(\d+) "
-                     r"unclassified=(\d+) not_run=(\d+) not_applied=(\d+)$")
-FIELDS = ("killed", "survived", "invalid", "unclassified", "not_run", "not_applied")
+                     r"unclassified=(\d+) not_run=(\d+) not_applied=(\d+) "
+                     r"equivalent=(\d+)$")
+FIELDS = ("killed", "survived", "invalid", "unclassified", "not_run", "not_applied",
+          "equivalent")
 
 
 def summary(out: str) -> tuple[str, dict[str, int]]:
@@ -208,6 +210,80 @@ def case_survivor_fails_gate(tmp: Path) -> None:
           code == 1 and verdict == "FAIL" and n.get("survived", 0) >= 1
           and re.search(r"SURVIVED.*lib\.py:%d" % repo.line_of("lib.py", "n < 10"), out)
           and repo.status() == "", out + err)
+
+
+def waiver(op: str, mutated: str, line: str = "    return n < 10") -> dict:
+    return {"file": "lib.py", "op": op, "line_text": line, "mutated": mutated,
+            "reason": f"{op} cannot change an observable result",
+            "decision": "user accepted 2026-11-30"}
+
+
+def write_equivalents(repo: Repo, entries: list[dict]) -> str:
+    path = repo.root.parent / "equivalents.json"
+    path.write_text(json.dumps(entries))
+    return str(path)
+
+
+def case_equivalent_mutants(tmp: Path) -> None:
+    both = [waiver("lt->le", "return n <= 10"), waiver("drop-return", "n < 10")]
+    repo = Repo(tmp / "waived")
+    commit = repo.stream(WEAK_TEST)
+    report = tmp / "waived.md"
+    code, out, err = mutate(repo, "--cmd", TEST_CMD, "--commits", commit,
+                            "--equivalents", write_equivalents(repo, both),
+                            "--out", str(report))
+    verdict, n = summary(out)
+    text = report.read_text() if report.exists() else ""
+    check("every survivor the user accepted is EQUIVALENT and the gate passes",
+          code == 0 and verdict == "PASS" and n.get("survived") == 0
+          and n.get("equivalent") == 2 and "## Equivalent mutants" in text
+          and "lt->le cannot change an observable result" in text
+          and "Decision: user accepted 2026-11-30." in text
+          and ", EQUIVALENT." in text and repo.status() == "", out + err + text)
+
+    code, out, err = mutate(repo, "--cmd", TEST_CMD, "--commits", commit,
+                            "--equivalents", write_equivalents(repo, both[:1]))
+    verdict, n = summary(out)
+    check("a survivor nobody accepted still fails the gate",
+          code == 1 and n.get("survived") == 1 and n.get("equivalent") == 1,
+          out + err)
+
+    strong = Repo(tmp / "strong")
+    commit = strong.stream(STRONG_TEST)
+    code, out, err = mutate(strong, "--cmd", TEST_CMD, "--commits", commit,
+                            "--equivalents", write_equivalents(strong, both[:1]))
+    verdict, n = summary(out)
+    check("a waived mutant the tests kill stays KILLED",
+          code == 0 and n.get("equivalent") == 0 and ", KILLED." in out, out + err)
+
+    twin = Repo(tmp / "twin")
+    twin.append("lib.py", "\n" + LIB_ADDED + "\ndef below2(n):\n    return n < 10\n")
+    twin.write("tests/test_lib.py", WEAK_TEST)
+    commit = twin.commit("stream: twins")
+    code, out, err = mutate(twin, "--cmd", TEST_CMD, "--commits", commit,
+                            "--equivalents", write_equivalents(twin, both))
+    verdict, n = summary(out)
+    check("an entry matching two mutants is ambiguous and waives neither",
+          code == 1 and n.get("equivalent") == 0 and "ambiguous (2 mutants)" in out,
+          out + err)
+
+    probe = Repo(tmp / "probe")
+    commit = probe.stream(WEAK_TEST)
+    patch = write_probes(probe, [{"probe": "boundary", "file": "lib.py",
+                                  "old": "n < 10", "new": "n <= 10"}])
+    code, out, err = mutate(probe, "--cmd", TEST_CMD, "--commits", commit,
+                            "--probes", patch, "--max-generic", "0",
+                            "--equivalents", write_equivalents(
+                                probe, [waiver("boundary", "return n <= 10")]))
+    verdict, n = summary(out)
+    check("a probe is never waivable; the entry is reported unused",
+          code == 1 and n.get("survived") == 1 and n.get("equivalent") == 0
+          and "unused (no mutant matches)" in out, out + err)
+
+    code, out, err = mutate(probe, "--cmd", TEST_CMD, "--commits", commit,
+                            "--equivalents", write_equivalents(
+                                probe, [dict(both[0], reason=" ")]))
+    check("an entry without a reason is a usage error", code == 2, out + err)
 
 
 def case_all_killed_passes(tmp: Path) -> None:
@@ -1215,6 +1291,7 @@ def case_dirty_pre_run_refused_before_mutants(tmp: Path) -> None:
 
 CASES = [
     case_survivor_fails_gate,
+    case_equivalent_mutants,
     case_all_killed_passes,
     case_probe_patch_applied_exactly,
     case_generic_ops_changed_lines_only,

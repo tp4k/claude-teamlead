@@ -31,6 +31,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import run_metrics
+
 SCRIPTS = Path(__file__).resolve().parent
 NEXT = SCRIPTS / "next.py"
 PLUGIN = SCRIPTS.parent
@@ -717,6 +719,48 @@ def case_review_after_a_verifier_fail_covers_the_unreviewed_round(tmp: Path) -> 
     p = (r.prompts("teamlead:triage") or [""])[0]
     check("its triage prompt names no previous triage",
           "Previous triage: none (no earlier round was reviewed)." in p, r.detail())
+
+
+def case_accepted_equivalent_mutant_reverifies_the_same_round(tmp: Path) -> None:
+    w = World(tmp)
+    w.pin_base()
+    w.report(1, 1, [w.commit("work")])
+    w.verifier(1, 1, "FAIL")
+    w.mutation(1, 1, ok=False)
+    r = w.step()
+    check("setup: a survivor sends round 1 to rework",
+          r.kinds() == ["teamlead:implementer"]
+          and (w.run / "briefs/impl-ws1-r2.md").exists()
+          and any(e["id"] == "ws1-r2" for e in run_metrics.read(w.run)["events"]),
+          r.detail())
+    waived = [{"file": "app.py", "op": "delete-line", "line_text": "x = 1",
+               "mutated": "", "reason": "dead store", "decision": "D-7 accept"}]
+    eq = w.put("equivalents-ws1.json", json.dumps(waived))
+    mut = w.run / "mutation-r1.md"
+    os.utime(eq, ns=(mut.stat().st_mtime_ns - 10**9,) * 2)
+    r = w.step("--redo")
+    check("a waiver older than the failed report changes nothing",
+          r.kinds() == ["teamlead:implementer"], r.detail())
+    os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    r = w.step("--redo")
+    check("a waiver whose decision is not in decisions-log.md halts",
+          r.code == 1 and "decisions-log.md" in r.out and not r.kinds(), r.detail())
+    w.put("decisions-log.md", "# Decisions log\n\n- D-7 accept: user, 2026-11-30\n")
+    os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    r = w.step("--redo")
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    mutate = next((ln for ln in p.splitlines() if "mutate.py" in ln), "")
+    events = run_metrics.read(w.run)["events"]
+    archived = sorted(x.name for x in (w.run / "report-history").rglob("*.md"))
+    check("an accepted survivor re-verifies round 1 with --equivalents",
+          r.kinds() == ["teamlead:verifier"]
+          and f"--equivalents {w.run}/equivalents-ws1.json" in mutate
+          and "verifier-r1.md" in r.out
+          and not (w.run / "briefs/impl-ws1-r2.md").exists()
+          and archived == ["current-ws1-r2.md", "impl-ws1-r2.md",
+                           "mutation-r1.md", "verifier-r1.md"]
+          and not any(e.get("kind") == "rework" for e in events),
+          r.detail() + f" archived={archived} events={events}")
 
 
 def case_mutation_fail_routes_to_rework(tmp: Path) -> None:
@@ -2017,6 +2061,7 @@ CASES = [
     case_verifier_spawn_carries_red_run,
     case_probes_file_reaches_the_mutation_gate,
     case_review_after_a_verifier_fail_covers_the_unreviewed_round,
+    case_accepted_equivalent_mutant_reverifies_the_same_round,
     case_implementer_files_use_the_ws_name,
     case_tags_default_to_yes_and_validator_upgrades,
     case_baseline_failures_leave_the_mutation_gate,

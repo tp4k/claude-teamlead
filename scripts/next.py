@@ -81,6 +81,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import current_brief
+import mutate
 import run_metrics
 import workflow_profile
 import archive_reports
@@ -112,7 +113,7 @@ MUTATION = re.compile(r"^MUTATION:\s*(PASS|FAIL)\b", re.M)
 DOCS_FIXED = re.compile(r"DOCS_FIXED\s+rows=\d+\s+commit=([0-9a-fA-F]{7,40})")
 TERMINAL = re.compile(r"^\S+\s+(done|failed):\s*(.*?)\s*$")
 RECOMMENDED = re.compile(r"recommended:\s*(.+)")
-SNAPSHOT_HEAD = re.compile(r"^head:\s*`?([0-9a-f]{7,40})\b", re.M)
+SNAPSHOT_HEAD = run_state.SNAPSHOT_HEAD
 CANNOT_ROW = re.compile(r"→\s*CANNOT_RUN\(([^)\n]*)\)")
 ABSENT = re.compile(r"^absent at base:\s*`?([^`]+?)`?\s*$")
 BASELINE_ROW = re.compile(r"^(.*?)\s*→\s*(?:exit\s+(\d+)|TIMEOUT)\b")
@@ -297,8 +298,9 @@ class Router:
     def settled(self, ws: int, rnd: int) -> str:
         """Settled decisions for the reviewer briefs: the coordinator's file,
         else the user's binding answers, else none."""
-        own = self.run / f"settled-{self.r.tag(ws, rnd)}.md"
-        if own.exists():
+        own = run_state.first(self.run / f"settled-ws{ws}-r{rnd}.md",
+                              self.run / f"settled-{self.r.tag(ws, rnd)}.md")
+        if own:
             return (own.read_text(errors="replace") + "\n"
                     + current_brief.decision_text(self.run))
         m = re.search(r"^##\s+Answers\s*$(.*?)(?=^##\s|\Z)",
@@ -548,6 +550,8 @@ class Router:
         """What this stream needs next, or None once it is settled."""
         r = self.r
         rnd = r.round_of(ws)
+        if not self.reverify(ws, rnd) and rnd > 1 and self.reverify(ws, rnd - 1):
+            rnd -= 1
         if rnd > 1 and cap_reached(rnd - 1, r.cap):
             raise Halt(self.cap_msg(rnd - 1))
         self.log_earlier_decisions(ws, rnd)
@@ -651,6 +655,52 @@ class Router:
         m = SNAPSHOT_HEAD.search(ver.read_text(errors="replace"))
         return bool(m) and self.resolve(m.group(1)) != self.head()
 
+    def reverify(self, ws: int, rnd: int) -> bool:
+        """Re-verify round `rnd` after the user accepted its survivors.
+
+        Only while no writer has touched the tree since that verifier: either
+        the cap halted before a rework brief, or the router's own rework brief
+        has no report, HEAD is still the verified head and the tree is clean.
+        The failed reports are archived with that brief, and the rework it
+        counted is taken back.
+        """
+        nxt = self.r.brief(ws, rnd + 1)
+        mut = self.r.phase_file("mutation", ws, rnd)
+        ver = self.r.phase_file("verifier", ws, rnd)
+        eq = self.run / f"equivalents-ws{ws}.json"
+        if (not (mut and ver and eq.exists())
+                or self.mutation(ws, rnd) != "FAIL"
+                or eq.stat().st_mtime_ns <= mut.stat().st_mtime_ns):
+            return False
+        seen = SNAPSHOT_HEAD.search(ver.read_text(errors="replace"))
+        if (not seen or self.resolve(seen.group(1)) != self.head()
+                or self.git("status", "--porcelain")[1]):
+            return False
+        if nxt.exists():
+            if (self.r.report(ws, rnd + 1) is not None
+                    or "Written by next.py" not in nxt.read_text(errors="replace")):
+                return False
+        elif not cap_reached(rnd, self.r.cap):
+            return False
+        if self.equivalents(ws) is None:
+            return False
+        try:
+            archive = archive_reports.archive_reports(self.run, [ver, mut])
+        except (OSError, ValueError) as exc:
+            raise Halt(f"cannot archive {ver.name} for a re-verify: {exc}") from exc
+        assert archive is not None
+        for brief in (nxt, nxt.with_name(f"current-ws{ws}-r{rnd + 1}.md")):
+            if brief.exists():
+                brief.rename(archive / brief.name)
+        run_metrics.drop_event(self.run, "rework", f"ws{ws}-r{rnd + 1}")
+        # The printed rework dispatches never ran: their open phases would
+        # leave the run's time total unknown. A batch with other streams stays.
+        label = re.compile(rf"implementer — WS-{ws} round {rnd + 1} \[\d+\]")
+        dropped = run_metrics.drop_open_phases(self.run, label)
+        if as_dict(self.state.get("dispatch")).get("metricPhase") in dropped:
+            self.state.pop("dispatch", None)
+        return True
+
     def rework(self, ws: int, rnd: int, rep: Path, ver: Path) -> Need | None:
         """A failed gate is a rework: write the brief, then the round after."""
         if cap_reached(rnd, self.r.cap):
@@ -703,7 +753,7 @@ class Router:
         return "One workstream in this run: no ws<N>- infix."
 
     def implementer(self, ws: int, rnd: int) -> Spawn:
-        out = self.run / f"implementer-{self.r.tag(ws, rnd)}.md"
+        out = self.run / f"implementer-ws{ws}-r{rnd}.md"
         view = current_brief.write(self.run, ws, rnd)
         if rnd > 1 and not any(
                 e["kind"] == "rework" and e["id"] == f"ws{ws}-r{rnd}"
@@ -771,19 +821,43 @@ class Router:
         """`python3 <plugin>/scripts/<name>`, the path one shell word."""
         return f"python3 {q(self.plugin / 'scripts' / name)}"
 
+    def probes(self, ws: int, rnd: int) -> Path | None:
+        """The implementer's probe file; the tag spelling only for older runs."""
+        if not ws:  # coordinator-fix verification has no brief, so no probes
+            return None
+        return run_state.first(self.run / f"probes-ws{ws}-r{rnd}.json",
+                               self.run / f"probes-{self.r.tag(ws, rnd)}.json")
+
+    def equivalents(self, ws: int) -> Path | None:
+        """The user-accepted equivalent mutants, once every decision is logged."""
+        path = self.run / f"equivalents-ws{ws}.json"
+        if not ws or not path.exists():  # no waivers for coordinator fixes
+            return None
+        try:
+            entries = mutate.load_equivalents(str(path))
+        except mutate.UsageError as exc:
+            raise Halt(str(exc)) from exc
+        log = self.r.text("decisions-log.md")
+        for i, e in enumerate(entries):
+            if e["decision"].strip() not in log:
+                raise Halt(f"{path.name} entry {i}: its decision is not in "
+                           "decisions-log.md; only a logged user decision waives "
+                           "a mutant")
+        return path
+
     def verifier_commands(self, cmd: str, check: str, base: str, commits: list[str],
-                          out: Path, reds: list[str]) -> list[str]:
+                          out: Path, reds: list[str], probes: Path | None = None,
+                          equivalents: Path | None = None) -> list[str]:
         lines: list[str] = []
         if reds:
             lines.append(f"{self.script('red_freeze.py')} --repo {q(self.repo)} "
                          f"--run {shlex.quote(cmd)} " + " ".join(reds))
-        probes = out.with_name(out.name.replace("mutation-", "probes-")
-                               .replace(".md", ".json"))
         lines.append(
             f"{self.script('mutate.py')} --repo {q(self.repo)} --base {base} "
             f"--cmd {shlex.quote(cmd)} --commits {' '.join(commits)}"
             + (f" --check-cmd {shlex.quote(check)}" if check else "")
-            + (f" --probes {q(probes)}" if probes.exists() else "")
+            + (f" --probes {q(probes)}" if probes else "")
+            + (f" --equivalents {q(equivalents)}" if equivalents else "")
             + f" --out {q(out)}")
         return lines
 
@@ -793,7 +867,8 @@ class Router:
                         labels: list[str]) -> str:
         base = self.base()
         steps = self.verifier_commands(commands, check, base, commits,
-                                       mutation_out, reds)
+                                       mutation_out, reds, self.probes(ws, rnd),
+                                       self.equivalents(ws))
         n = 1
         extra: list[str] = []
         if reds:
@@ -838,9 +913,14 @@ class Router:
         return Spawn("teamlead:verifier", prompt, out)
 
     def reviewers(self, ws: int, rnd: int) -> list[Spawn]:
-        rep = self.r.report(ws, rnd)
-        assert rep is not None
-        commits = " ".join(self.check_commits(rep))
+        # Rounds a verifier FAIL sent straight to rework were never reviewed.
+        listed: list[str] = []
+        for k in range(self.r.last_triaged(ws, rnd) + 1, rnd + 1):
+            rep = self.r.report(ws, k)
+            if rep is None:
+                raise Halt(f"no implementer report for WS-{ws} round {k}")
+            listed += [c for c in self.check_commits(rep) if c not in listed]
+        commits = " ".join(listed)
         lines = review_briefs.write_briefs(
             self.run, ws, rnd, self.tags(ws), commits, self.settled(ws, rnd))
         out: list[Spawn] = []
@@ -862,14 +942,15 @@ class Router:
         tag = self.r.tag(ws, rnd)
         reviews = [self.r.phase_file("review", ws, rnd, f"-{a}")
                    for a in self.r.axes(ws, rnd)]
-        prev = self.r.phase_file("triage", ws, rnd - 1) if rnd > 1 else None
+        last = self.r.last_triaged(ws, rnd)
+        prev = self.r.phase_file("triage", ws, last) if last else None
         out = self.run / f"triage-{tag}.md"
         nxt = self.r.brief(ws, rnd + 1)
         lines = [
             self.head_line(),
             f"Workstream: WS-{ws}. Round: {rnd}. {self.infix_line()}",
             "Reviews: " + ", ".join(str(p) for p in reviews if p) + ". Previous "
-            f"triage: {prev if prev else 'none in round 1'}.",
+            f"triage: {prev if prev else 'none (no earlier round was reviewed)'}.",
             f"Current decisions: {current_brief.write_decisions(self.run)}. "
             "Preserve fix/decline/defer decisions unless new evidence changes them.",
             f"Rework count before this round: {rnd - 1}. reworkCap: {self.r.cap}.",
@@ -1056,15 +1137,17 @@ class Router:
             if kind == "impl":
                 if rnd == 1 or self.r.report(ws, rnd) is not None:
                     continue
-                output = self.run / f"implementer-{self.r.tag(ws, rnd)}.md"
+                output = self.run / f"implementer-ws{ws}-r{rnd}.md"
+                legacy = self.run / f"implementer-{self.r.tag(ws, rnd)}.md"
             else:
-                output = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
+                output = legacy = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
                 if (output.exists()
                         and output.stat().st_mtime_ns >= brief.stat().st_mtime_ns):
                     continue
             # A dispatched writer may still be working even without a report.
             expects = as_dict(self.state.get("dispatch")).get("expects", [])
-            if str(output) in expects:
+            # A dispatch from before the ws<N>- report name used the tag spelling.
+            if str(output) in expects or str(legacy) in expects:
                 return Plan(
                     halt=f"Cannot retry gate while {output.name} is pending; "
                          "wait for the dispatched writer first", code=1,

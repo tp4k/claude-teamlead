@@ -14,7 +14,7 @@ Each run uses `$RUN`, defined in `references/run-directory.md`. Agents write rep
 
 ## Hard rules
 
-1. **Write only under `$RUN`.** You may write `task.md`, `adrs.md`, Answers, `settled-ws<N>-r<M>.md`, `decisions-log.md`, refactor decisions, and the final report. `teamlead:triage` writes triage files and rework briefs. `next.py` writes verifier-FAIL rework briefs. `review_briefs.py` writes reviewer briefs. `run_config.py` writes `config.json`. Delegate repository edits, tests, ADRs, and ledger rows through Agent. The planner owns its plan sections. The writer owns its living sections. Only when the user asks you to edit code, make the edit and commit it with the subject prefix `coordinator-fix:`; `next.py` sends such commits through the verifier and the mutation gate, and the Codex gate sees them.
+1. **Write only under `$RUN`.** You may write `task.md`, `adrs.md`, Answers, `settled-ws<N>-r<M>.md`, `decisions-log.md`, `equivalents-ws<N>.json` (mutation survivors the user accepted; ask before spawning the rework implementer, and call `next.py --redo` only if you never spawned it), refactor decisions, and the final report. `teamlead:triage` writes triage files and rework briefs. `next.py` writes verifier-FAIL rework briefs. `review_briefs.py` writes reviewer briefs. `run_config.py` writes `config.json`. Delegate repository edits, tests, ADRs, and ledger rows through Agent. The planner owns its plan sections. The writer owns its living sections. Only when the user asks you to edit code, make the edit and commit it with the subject prefix `coordinator-fix:`; `next.py` sends such commits through the verifier and the mutation gate, and the Codex gate sees them.
 2. **Limit Bash.** Run the bundled orchestration scripts explicitly named in this workflow. Fast read-only inspection may use `git log`, `git show --stat`, `ls`, and `cat`. Delegate other state changes or long-running work. Never run tests, the mutation gate, or verification yourself. The verifier supplies independent command evidence. Two evaluation runs spent 5–6 coordinator turns repeating its checks.
 3. **Respect pinned models.** Pass no model for `teamlead:planner`, `teamlead:plan-validator`, `teamlead:plan-reviewer`, `teamlead:implementer`, `teamlead:verifier`, `teamlead:triage`, or `teamlead:writer`. For harness reviewers and ad-hoc agents, use opus for reasoning and sonnet for reading or dictated writing. A specialist sanity pass with an axis tag of `no` uses sonnet. Using opus for a two-line sanity report cost 11% of one measured run.
 4. **Parallelize independent work.** Use multiple Agent calls in one message for independent workstreams, read-only questions, or reviews. Sequence calls only when one depends on another.
@@ -238,7 +238,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     `CANNOT_RUN` or a missing status halts without code rework; resolve the execution blocker, then call `next.py $RUN --retry-gate`.
     Triage then writes triage-gate-r<K>.md. Its NEEDS_REWORK rows become rework rounds
     (implementer → verifier with RED run and mutation gate, no per-stream reviewers) and the gate runs
-    again on the new HEAD, until a gate triage at the current HEAD has no blocking row.
+    again on the new HEAD, until a gate triage at the current HEAD has no blocking row. The gate package names each axis's last reviewed HEAD and the production files changed since.
     The gate shares reworkCap with ordinary rework; a rework past it halts for the user.
 11. Any demoted row or deferred refactor → a ledger writer (brief L) appends it to $RUN/deferred-rows.md.
     Post-run follow-ups remain only for out-of-scope rows the user picks, through /teamlead:codex-review step 4.
@@ -257,7 +257,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
 
 ## Pointer briefs — the only prompts you write
 
-Use absolute paths for `$RUN` and `$PLUGIN` in every prompt. Apply the documented workstream filename infix to every output path. Templates show single-workstream filenames unless stated otherwise. Kickoff prints `PLUGIN_ROOT=`. A prompt does not expand shell placeholders. Resolve any role or format reference before dispatch.
+Use absolute paths for `$RUN` and `$PLUGIN` in every prompt. Apply the documented workstream filename infix to every output path, except the implementer-owned and coordinator-owned per-stream files (`implementer-`, `probes-`, `settled-`), which are always `ws<N>-r<M>`. Templates show single-workstream filenames unless stated otherwise. Kickoff prints `PLUGIN_ROOT=`. A prompt does not expand shell placeholders. Resolve any role or format reference before dispatch.
 
 The seven pipeline agents load their own roles, tools, and models. Briefs supply per-run facts. Do not duplicate those definitions. Each template is complete except for its indicated substitutions and applicable conditional lines.
 

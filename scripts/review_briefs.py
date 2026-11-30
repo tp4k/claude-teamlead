@@ -76,6 +76,8 @@ def brief(run: Run, ws: int, rnd: int, axis: str, how: str, tag: str,
           commits: str, settled: str) -> str:
     root = paths.plugin_root()
     infix = run.infix(ws)
+    # A legacy one-stream run may only have implementer-rN.md.
+    report = run.report(ws, rnd) or Path(f"implementer-ws{ws}-r{rnd}.md")
     infix_line = (
         "Several workstreams share this run: use the ws<N>- infix." if run.multi
         else "One workstream in this run: no ws<N>- infix."
@@ -86,7 +88,7 @@ def brief(run: Run, ws: int, rnd: int, axis: str, how: str, tag: str,
         f"Axis: {axis}. Workstream: WS-{ws} ({ws_name(run, ws)}). Round: {rnd}. "
         f"{infix_line}",
         f"Inputs: $RUN/plan.md ## WS-{ws}, $RUN/briefs/impl-ws{ws}-r{rnd}.md, "
-        f"$RUN/implementer-ws{ws}-r{rnd}.md, $RUN/verifier-{infix}r{rnd}.md, "
+        f"$RUN/{report.name}, $RUN/verifier-{infix}r{rnd}.md, "
         f"$RUN/mutation-{infix}r{rnd}.md, $RUN/task.md, CLAUDE.md.",
         f"Review standard: {root}/references/review-standard.md. "
         f"Commits: {commits}.",
@@ -99,11 +101,22 @@ def brief(run: Run, ws: int, rnd: int, axis: str, how: str, tag: str,
     lines.append("Settled decisions (verbatim; check factual justifications "
                  "against code):")
     lines.append(settled.strip() or "none")
-    if rnd > 1:
+    last = run.last_triaged(ws, rnd)
+    if last and last == rnd - 1:
         lines.append(
             f"Rework: previous rows are in $RUN/triage-{infix}r{rnd - 1}.md. "
             f"Rework commits: {commits}. Check only those rows and changed lines. "
             "Test-only rework replaces probes with assertion-removal review."
+        )
+    elif rnd > 1:
+        unreviewed = (f"round {last + 1}" if last + 1 == rnd - 1
+                      else f"rounds {last + 1}-{rnd - 1}")
+        lines.append(
+            f"Rework after a verifier FAIL: {unreviewed} never reached review. "
+            f"Review every listed commit in full, as in a first pass, with "
+            "first-pass probe rules"
+            + (f"; the rows in $RUN/triage-{infix}r{last}.md still apply."
+               if last else ".")
         )
     lines.append(f"Output: $RUN/review-{infix}r{rnd}-{axis}.md following the "
                  "review standard. Return VERDICT and file line.")

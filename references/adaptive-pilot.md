@@ -87,8 +87,9 @@ Authored briefs remain the scope hook's authority and the audit trail.
 
 Use the `decision-records` block described in [triage.md](roles/triage.md) for
 explicit fix/decline/defer choices. Stable IDs and increasing revisions preserve
-choices across rounds. Omission does not delete a choice. Conflicting records
-at the same revision halt instead of silently choosing one. Current decisions
+choices across rounds. Omission does not delete a choice. A re-emission at the
+same revision with the same action and reason only adds evidence; a changed
+action or reason at the same revision halts instead of silently choosing one. Current decisions
 reach implementation, review, triage, and the independent final review package.
 
 ## Measurements

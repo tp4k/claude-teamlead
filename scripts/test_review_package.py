@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -864,6 +865,55 @@ def case_a_backtick_in_a_tilde_info_string_is_still_a_fence(tmp: Path) -> None:
 
 # --- opusCodeReview: resolved once, before the 10–20 minute Codex wait ---
 
+def case_gate_names_production_code_no_stream_reviewer_saw(tmp: Path) -> None:
+    repo, run, base = scaffold(tmp, None)
+    reviewed = git(repo, "rev-parse", "HEAD").strip()
+    (run / "briefs").mkdir()
+    for rnd in (1, 2):
+        (run / "briefs" / f"impl-ws1-r{rnd}.md").write_text("brief\n")
+    # The router accepts a backticked head; so must the gate.
+    (run / "verifier-r1.md").write_text(f"OUTCOME: PASS\nhead: `{reviewed}`\n")
+    for axis in ("code", "security"):
+        (run / f"review-r1-{axis}.md").write_text("APPROVED\n")
+    (run / "triage-r1.md").write_text("Verdict: APPROVED\n")
+
+    def gate_prompt(*extra: str) -> str | None:
+        """PROMPT.md, or None when packaging failed: absence proves nothing then."""
+        shutil.rmtree(tmp / "pkg", ignore_errors=True)
+        out, proc = package(tmp, run, base, *extra)
+        prompt = out / "PROMPT.md"
+        ok = proc.returncode == 0 and prompt.is_file()
+        return prompt.read_text() if ok else None
+
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_a.py").write_text("assert True\n")
+    # git quotes a non-ASCII name unless asked for raw paths.
+    (repo / "tests" / "t\u00e9st.py").write_text("assert True\n")
+    git(repo, "add", "tests")
+    git(repo, "commit", "-qm", "gate round: tests only")
+    p = gate_prompt("--final-gate")
+    check("a gate round that changed only tests adds no section",
+          p is not None and "Changes no stream reviewer saw" not in p, str(p)[:300])
+    (repo / "app.py").write_text("query = 'select'\n")
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-qm", "gate round: claim SQL")
+    (run / "verifier-r2.md").write_text(
+        f"OUTCOME: PASS\nhead: {git(repo, 'rev-parse', 'HEAD').strip()}\n")
+    prompt = gate_prompt("--final-gate") or ""
+    section = prompt.split("## Changes no stream reviewer saw", 1)[-1]
+    section = section.split("\n## ", 1)[0]
+    check("the gate names each axis's last reviewed HEAD and the production delta",
+          f"WS-1 security: last reviewed in round 1 at `{reviewed[:12]}`" in section
+          and "WS-1 code: last reviewed in round 1" in section
+          and "`app.py`" in section and "test_a.py" not in section
+          and "perf" not in section.split("Security:")[0]
+          and "Security: trust boundaries" in section,
+          section[:900])
+    p = gate_prompt()
+    check("a stream review package carries no such section",
+          p is not None and "Changes no stream reviewer saw" not in p, str(p)[:300])
+
+
 def opus_line(proc: subprocess.CompletedProcess[str]) -> str:
     lines = proc.stdout.splitlines()
     return next((ln for ln in lines if ln.startswith("opus    :")), "")
@@ -1346,6 +1396,7 @@ CASES = [
     case_opus_fallback_repo_beats_global,
     case_opus_fallback_flag_beats_config,
     case_opus_fallback_typo_is_skipped,
+    case_gate_names_production_code_no_stream_reviewer_saw,
     case_answers_reach_the_package,
     case_answers_stop_at_the_next_heading,
     case_the_questions_stay_out,

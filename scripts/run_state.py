@@ -37,6 +37,8 @@ import workflow_profile
 from wait_for import ROUTING, routing_line
 
 AXES = ("code", "security", "perf")
+# A verifier report's `head:` line, with or without backticks.
+SNAPSHOT_HEAD = re.compile(r"^head:\s*`?([0-9a-f]{7,40})\b", re.M)
 SETTING_OF = {"security": "securityReview", "perf": "perfReview"}
 WS_HEADING = re.compile(r"^##\s+WS-(\d+)\b", re.M)
 
@@ -203,6 +205,15 @@ class Run:
         reviewer from an outstanding one.
         """
         return self.run / "briefs" / f"review-{self.tag(ws, rnd)}-{axis}.skip"
+
+    def last_triaged(self, ws: int, rnd: int) -> int:
+        """The newest round before `rnd` with a triage, else 0.
+
+        A verifier FAIL sends a round straight to rework with no review, so the
+        previous round is not always the last one a triage covered.
+        """
+        return next((k for k in range(rnd - 1, 0, -1)
+                     if self.phase_file("triage", ws, k)), 0)
 
     def infix(self, ws: int) -> str:
         """`ws<N>-` when several workstreams share the run, else nothing."""

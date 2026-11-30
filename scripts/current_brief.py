@@ -49,7 +49,12 @@ def has_constraint(name: str, body: str) -> bool:
 
 
 def decisions(run: Path) -> list[dict]:
-    """Newest explicit revision per id; absent rows never erase a decision."""
+    """Newest explicit revision per id; absent rows never erase a decision.
+
+    Re-emitting a decision with new evidence and nothing else changed is a
+    restatement: each distinct evidence string is kept with its source. A
+    changed action or reason at the same revision is two decisions and raises.
+    """
     versions: dict[tuple[str, int], dict] = {}
     sources = [run / "plan.md", run / "questions.md"] + sorted(run.glob("triage-*.md"))
     sources += sorted((run / "report-history").rglob("triage-*.md"))
@@ -72,13 +77,19 @@ def decisions(run: Path) -> list[dict]:
                         or revision < 1):
                     raise ValueError(f"{source.name}: invalid decision revision")
                 key = (row["id"], revision)
-                if key in versions and versions[key]["record"] != row:
+                where = source.relative_to(run).as_posix()
+                item = versions.setdefault(key, {"record": row, "sources": [],
+                                                 "evidence": []})
+                if ((item["record"]["action"], item["record"]["reason"])
+                        != (row["action"], row["reason"])):
                     raise ValueError(f"conflicting decision revision: {key}")
-                versions.setdefault(key, {"record": row, "sources": []})
-                versions[key]["sources"].append(source.relative_to(run).as_posix())
+                item["sources"].append(where)
+                if all(row["evidence"] != e for e, _ in item["evidence"]):
+                    item["evidence"].append((row["evidence"], where))
     latest: dict[str, dict] = {}
     for (ident, revision), item in sorted(versions.items()):
-        latest[ident] = {**item["record"], "sources": item["sources"]}
+        latest[ident] = {**item["record"], "sources": item["sources"],
+                         "evidence_by_source": item["evidence"]}
     return list(latest.values())
 
 
@@ -86,9 +97,14 @@ def decision_text(run: Path) -> str:
     rows = decisions(run)
     if not rows:
         return "No structured decisions recorded; consult plan and prior triage.\n"
+    def evidence(row: dict) -> str:
+        found = row["evidence_by_source"]
+        if len(found) == 1:
+            return found[0][0]
+        return "; ".join(f"{text} ({where})" for text, where in found)
     return "\n".join(
         f"- {row['id']} r{row['revision']}: {row['action']} — {row['reason']} "
-        f"Evidence: {row['evidence']}. Source: {', '.join(row['sources'])}."
+        f"Evidence: {evidence(row)}. Source: {', '.join(row['sources'])}."
         for row in rows) + "\n"
 
 

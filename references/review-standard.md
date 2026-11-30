@@ -6,7 +6,7 @@ Read this file before reviewing and again immediately before writing the report.
 
 1. **Verdict:** one line containing APPROVED, APPROVED_WITH_NOTES, or NEEDS_REWORK.
 2. **Coverage:** code axis only. Give one line identifying checked requirements and referring to failures in the table. Do not enumerate passes.
-3. **Probes:** code axis only. Grade the rows of the verifier's mutation report (`$RUN/mutation-ws<N>-r<M>.md`) for round-1 production lines. In rework, include rows only for production lines the rework changed.
+3. **Probes:** code axis only. Grade the rows of the verifier's mutation report (`$RUN/mutation-ws<N>-r<M>.md`) for round-1 production lines, or for every listed commit when the brief applies first-pass probe rules. In rework after a triage, include rows only for production lines the rework changed.
 4. **Findings:** one row per fix, highest severity first. Use an empty table when no findings exist.
 5. **Notes:** optional, at most five lines, for observations that are not blocking defects.
 6. **Verification:** always begin with `per $RUN/verifier-r<M>.md: PASS` or FAIL. Use the workstream filename when applicable. Code review then lists only its own failed commands and errors. Do not list passing commands.

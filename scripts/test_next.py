@@ -31,6 +31,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import run_metrics
+
 SCRIPTS = Path(__file__).resolve().parent
 NEXT = SCRIPTS / "next.py"
 PLUGIN = SCRIPTS.parent
@@ -186,7 +188,7 @@ class World:
         lines = "".join(f"{c} subject\n" for c in commits)
         red = " ".join(reds if reds is not None else commits[:1])
         return self.put(
-            f"implementer-{self.tag(ws, rnd)}.md",
+            f"implementer-ws{ws}-r{rnd}.md",
             f"# Implementer report — WS-{ws} — round {rnd}\n\n## Commits\n{lines}\n"
             f"## TDD\ntdd: APPLIED\nred: {red}\n\n```\nstatus: {status}\n"
             f"confidence: high — x\ncommits: {' '.join(commits)}\n```\n")
@@ -629,6 +631,42 @@ def case_probes_file_reaches_the_mutation_gate(tmp: Path) -> None:
     r = w2.step()
     check("no probes file → no --probes", "--probes" not in r.out, r.detail())
 
+    # One stream: the implementer writes probes-ws1-r1.json, as its brief says.
+    w3 = World(tmp / "ws-name")
+    w3.pin_base()
+    w3.report(1, 1, [w3.commit("work")])
+    w3.put("probes-ws1-r1.json", "[]\n")
+    w3.put("probes-r1.json", "[]\n")
+    r = w3.step()
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    mutate = next((ln for ln in p.splitlines() if "mutate.py" in ln), "")
+    check("one stream: probes-ws1-r1.json reaches --probes, beating probes-r1.json",
+          f"--probes {w3.run}/probes-ws1-r1.json" in mutate, r.detail())
+
+
+def case_implementer_files_use_the_ws_name(tmp: Path) -> None:
+    w = World(tmp)
+    w.pin_base()
+    w.finished_round(1, 1, "NEEDS_REWORK")
+    r = w.step()
+    expects = json.loads(w.read("next-state.json"))["dispatch"]["expects"]
+    check("one stream: the implementer's report file is implementer-ws1-r2.md",
+          r.kinds() == ["teamlead:implementer"]
+          and [Path(e).name for e in expects] == ["implementer-ws1-r2.md"]
+          and "implementer-ws1-r2.md" in r.out, r.detail())
+
+    w2 = World(tmp / "settled")
+    w2.pin_base()
+    w2.put("settled-ws1-r1.md", "SETTLED-WS-NAME\n")
+    w2.put("settled-r1.md", "SETTLED-LEGACY\n")
+    w2.report(1, 1, [w2.commit("work")])
+    w2.verifier(1, 1)
+    w2.mutation(1, 1)
+    w2.step()
+    brief = w2.read("briefs/review-r1-code.md")
+    check("settled-ws1-r1.md reaches the reviewer brief and wins over settled-r1.md",
+          "SETTLED-WS-NAME" in brief and "SETTLED-LEGACY" not in brief, brief[-600:])
+
 
 def case_implementer_and_reviewer_prompts_have_no_run(tmp: Path) -> None:
     w = World(tmp, securityReview="on")
@@ -656,6 +694,147 @@ def case_implementer_and_reviewer_prompts_have_no_run(tmp: Path) -> None:
 
 # ------------------------------------------------------------- verifier outcomes
 
+def case_review_after_a_verifier_fail_covers_the_unreviewed_round(tmp: Path) -> None:
+    w = World(tmp)
+    w.pin_base()
+    c1 = w.commit("work")
+    w.report(1, 1, [c1])
+    w.verifier(1, 1, "FAIL")
+    w.mutation(1, 1, ok=False)
+    w.step()  # writes the rework brief
+    c2 = w.commit("rework")
+    w.report(1, 2, [c2])
+    w.verifier(1, 2)
+    w.mutation(1, 2)
+    r = w.step()
+    brief = w.read("briefs/review-r2-code.md")
+    commits = next((ln for ln in brief.splitlines() if "Commits:" in ln), "")
+    check("round 2 after a round-1 verifier FAIL → reviewers get both rounds' commits",
+          bool(r.kinds()) and set(r.kinds()) == {"code-review"}
+          and git(w.repo, "rev-parse", c1) in commits
+          and git(w.repo, "rev-parse", c2) in commits
+          and "triage-r1.md" not in brief, brief)
+    w.reviews(1, 2)
+    r = w.step()
+    p = (r.prompts("teamlead:triage") or [""])[0]
+    check("its triage prompt names no previous triage",
+          "Previous triage: none (no earlier round was reviewed)." in p, r.detail())
+
+
+def case_accepted_equivalent_mutant_reverifies_the_same_round(tmp: Path) -> None:
+    w = World(tmp)
+    w.pin_base()
+    w.report(1, 1, [w.commit("work")])
+    w.verifier(1, 1, "FAIL")
+    verified = w.head()
+    with (w.run / "verifier-r1.md").open("a") as f:
+        f.write(f"head: `{verified}`\n")
+    w.mutation(1, 1, ok=False)
+    r = w.step()
+    check("setup: a survivor sends round 1 to rework",
+          r.kinds() == ["teamlead:implementer"]
+          and (w.run / "briefs/impl-ws1-r2.md").exists()
+          and any(e["id"] == "ws1-r2" for e in run_metrics.read(w.run)["events"]),
+          r.detail())
+    before = run_metrics.read(w.run)["phases"]
+    rework_phase = json.loads((w.run / "next-state.json").read_text())[
+        "dispatch"]["metricPhase"]
+    waived = [{"file": "app.py", "op": "delete-line", "line_text": "x = 1",
+               "mutated": "", "reason": "dead store", "decision": "D-7 accept"}]
+    eq = w.put("equivalents-ws1.json", json.dumps(waived))
+    mut = w.run / "mutation-r1.md"
+    os.utime(eq, ns=(mut.stat().st_mtime_ns - 10**9,) * 2)
+    r = w.step("--redo")
+    check("a waiver older than the failed report changes nothing",
+          r.kinds() == ["teamlead:implementer"], r.detail())
+    os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    r = w.step("--redo")
+    check("a waiver whose decision is not in decisions-log.md halts",
+          r.code == 1 and "decisions-log.md" in r.out and not r.kinds(), r.detail())
+    w.put("decisions-log.md", "# Decisions log\n\n- D-7 accept: user, 2026-11-30\n")
+    w.put("equivalents-ws1.json", json.dumps([dict(waived[0], reason=" ")]))
+    os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    r = w.step("--redo")
+    check("a waiver entry mutate.py would reject halts before anything is archived",
+          r.code == 1 and "reason" in r.out and not r.kinds()
+          and not (w.run / "report-history").exists(), r.detail())
+    w.put("equivalents-ws1.json", json.dumps(waived))
+    os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    (w.repo / "scratch.py").write_text("y = 1\n")
+    r = w.step("--redo")
+    check("a dirty tree means the rework writer started: no re-verify",
+          r.kinds() == ["teamlead:implementer"]
+          and not (w.run / "report-history").exists(), r.detail())
+    (w.repo / "scratch.py").unlink()
+    w.commit("rework in progress")
+    r = w.step("--redo")
+    check("a HEAD past the verified head means the writer started: no re-verify",
+          r.kinds() == ["teamlead:implementer"]
+          and not (w.run / "report-history").exists(), r.detail())
+    subprocess.run(["git", "-C", str(w.repo), "reset", "-q", "--hard", verified],
+                   check=True)
+    w.report(1, 2, [])
+    r = w.step("--redo")
+    check("a rework report means the writer ran: no re-verify",
+          not (w.run / "report-history").exists(), r.detail())
+    (w.run / "implementer-ws1-r2.md").unlink()
+    r = w.step("--redo")
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    mutate = next((ln for ln in p.splitlines() if "mutate.py" in ln), "")
+    events = run_metrics.read(w.run)["events"]
+    archived = sorted(x.name for x in (w.run / "report-history").rglob("*.md"))
+    check("an accepted survivor re-verifies round 1 with --equivalents",
+          r.kinds() == ["teamlead:verifier"]
+          and f"--equivalents {w.run}/equivalents-ws1.json" in mutate
+          and "verifier-r1.md" in r.out
+          and not (w.run / "briefs/impl-ws1-r2.md").exists()
+          and archived == ["current-ws1-r2.md", "impl-ws1-r2.md",
+                           "mutation-r1.md", "verifier-r1.md"]
+          and not any(e.get("kind") == "rework" for e in events),
+          r.detail() + f" archived={archived} events={events}")
+    phases = run_metrics.read(w.run)["phases"]
+    check("the retired rework's open phases are taken back with its event",
+          rework_phase in before and not any(
+              k.startswith("implementer — WS-1 round 2") for k in phases),
+          f"rework_phase={rework_phase} phases={list(phases)}")
+
+
+
+def case_accepted_equivalent_mutant_reverifies_at_the_cap(tmp: Path) -> None:
+    w = World(tmp, cap=1)
+    w.pin_base()
+    w.report(1, 1, [w.commit("work")])
+    w.verifier(1, 1, "FAIL")
+    w.mutation(1, 1, ok=False)
+    w.step()
+    w.report(1, 2, [w.commit("rework")])
+    w.verifier(1, 2, "FAIL")
+    verified = w.head()
+    with (w.run / "verifier-r2.md").open("a") as f:
+        f.write(f"head: {verified}\n")
+    w.mutation(1, 2, ok=False)
+    r = w.step()
+    check("setup: a survivor at the cap halts with no next brief",
+          r.code == 1 and "cap" in r.out
+          and not (w.run / "briefs/impl-ws1-r3.md").exists(), r.detail())
+    w.put("decisions-log.md", "# Decisions log\n\n- D-7 accept: user, 2026-11-30\n")
+    eq = w.put("equivalents-ws1.json", json.dumps([
+        {"file": "app.py", "op": "delete-line", "line_text": "x = 2", "mutated": "",
+         "reason": "dead store", "decision": "D-7 accept"}]))
+    mut = w.run / "mutation-r2.md"
+    os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    w.commit("more work after the cap halt")
+    r = w.step("--redo")
+    check("at the cap, a HEAD past the verified head still blocks the re-verify",
+          not r.kinds() and not (w.run / "report-history").exists(), r.detail())
+    subprocess.run(["git", "-C", str(w.repo), "reset", "-q", "--hard", verified],
+                   check=True)
+    r = w.step("--redo")
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    check("an accepted survivor at the cap re-verifies that round instead of halting",
+          r.code == 0 and r.kinds() == ["teamlead:verifier"]
+          and "--equivalents" in p and "verifier-r2.md" in r.out, r.detail())
+
 def case_mutation_fail_routes_to_rework(tmp: Path) -> None:
     w = World(tmp / "survivor")
     w.pin_base()
@@ -668,7 +847,7 @@ def case_mutation_fail_routes_to_rework(tmp: Path) -> None:
     ok = (r.code == 0 and r.kinds() == ["teamlead:implementer"]
           and "briefs/impl-ws1-r2.md" in r.spawns()[0][1]
           and "verifier-r1.md" in brief and "mutation-r1.md" in brief
-          and "impl-ws1-r1.md" in brief and "implementer-r1.md" in brief
+          and "impl-ws1-r1.md" in brief and "implementer-ws1-r1.md" in brief
           and not list((w.run / "briefs").glob("review-*")))
     check("verifier FAIL with a survivor → rework brief + implementer, no reviewers",
           ok, r.detail())
@@ -1896,6 +2075,25 @@ def case_incomplete_gate_retry(tmp: Path) -> None:
               r.code == 0 and "final-report.md" in r.out, r.detail())
 
 
+def case_gate_retry_waits_for_a_legacy_named_dispatch(tmp: Path) -> None:
+    w = World(tmp)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK")
+    w.rework_brief(1, 2)
+    w.step()  # dispatch the rework implementer
+    # A dispatch recorded before the rename expects the tag spelling.
+    state = w.run / "next-state.json"
+    state.write_text(state.read_text().replace("implementer-ws1-r2.md",
+                                               "implementer-r2.md"))
+    r = w.step("--retry-gate")
+    check("retry waits for a writer dispatched under the legacy report name",
+          r.code == 1 and "wait for the dispatched writer" in r.out
+          and (w.run / "briefs/impl-ws1-r2.md").exists(), r.detail())
+
+
 def case_gate_retry_preserves_started_work(tmp: Path) -> None:
     for reported in (False, True):
         w = World(tmp / str(reported))
@@ -1925,6 +2123,7 @@ def case_gate_retry_preserves_started_work(tmp: Path) -> None:
 
 
 CASES = [
+    case_gate_retry_waits_for_a_legacy_named_dispatch,
     case_gate_retry_preserves_started_work,
     case_incomplete_gate_retry,
     case_exit_codes,
@@ -1933,6 +2132,10 @@ CASES = [
     case_commits_checked_before_verifier,
     case_verifier_spawn_carries_red_run,
     case_probes_file_reaches_the_mutation_gate,
+    case_review_after_a_verifier_fail_covers_the_unreviewed_round,
+    case_accepted_equivalent_mutant_reverifies_the_same_round,
+    case_accepted_equivalent_mutant_reverifies_at_the_cap,
+    case_implementer_files_use_the_ws_name,
     case_tags_default_to_yes_and_validator_upgrades,
     case_baseline_failures_leave_the_mutation_gate,
     case_implementer_and_reviewer_prompts_have_no_run,

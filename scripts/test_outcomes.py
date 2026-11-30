@@ -267,12 +267,65 @@ class Outcomes(unittest.TestCase):
         w.put("triage-gate-r1.md", "```decision-records\n"
               + json.dumps([record]) + "\n```\n")
         self.assertEqual(current_brief.decisions(w.run)[0]["action"], "fix")
+        # Same revision, action and reason with new evidence is a restatement.
+        restated = dict(record, evidence="codex-gate-r2 row 3 is the same limit")
+        w.put("triage-gate-r2.md", "```decision-records\n"
+              + json.dumps([restated]) + "\n```\n")
+        line = next(ln for ln in current_brief.decision_text(w.run).splitlines()
+                    if ln.startswith("- F2 r2"))
+        self.assertIn("Evidence: owner scope decision (triage-gate-r1.md); "
+                      "codex-gate-r2 row 3 is the same limit (triage-gate-r2.md).",
+                      line)
+        self.assertEqual(line.count("new caller reproduction"), 1)
+        # A changed reason at the same revision still conflicts.
+        w.put("triage-gate-r3.md", "```decision-records\n"
+              + json.dumps([dict(record, reason="different reason")]) + "\n```\n")
+        with self.assertRaises(ValueError):
+            current_brief.decisions(w.run)
+        (w.run / "triage-gate-r3.md").unlink()
         # Same revision with a different action is an error, not a silent overwrite.
         record["action"] = "decline"
         w.put("triage-r3.md", "```decision-records\n"
               + json.dumps([record]) + "\n```\n")
         with self.assertRaises(ValueError):
             current_brief.write(w.run, 1, 2)
+
+    def test_gate_triage_restatements_do_not_halt(self) -> None:
+        # The three re-emissions from iap-obs-retry-claim, before the coordinator
+        # bumped their revision by hand: same action and reason, new evidence.
+        w = World(self.root / "restate")
+        rows = {
+            "triage-gate-r1.md": [
+                ("gate1-aba-identical-restoration", "decline", "D1 known limit",
+                 "codex-gate-r1 row 2 reproduced only for non-OBS create_kubernetes"),
+                ("gate1-lost-claim-cache-evict", "defer",
+                 "Kept demoted from triage-r2", "codex-gate-r1 row 4; replicaCount 1")],
+            "triage-gate-r2.md": [
+                ("gate1-aba-identical-restoration", "decline", "D1 known limit",
+                 "codex-gate-r1 row 2; codex-gate-r2 plan defect 3 is the same limit"),
+                ("gate1-lost-claim-cache-evict", "defer",
+                 "Kept demoted from triage-r2", "unchanged; replicaCount 1")],
+            "triage-gate-r3.md": [
+                ("gate3-stranded-executing-marker", "defer", "Pre-existing",
+                 "codex-gate-r3 row 3")],
+            "triage-gate-r4.md": [
+                ("gate3-stranded-executing-marker", "defer", "Pre-existing",
+                 "codex-gate-r3 row 3; codex-gate-r4 row 2 restates it. Unchanged.")],
+        }
+        for name, found in rows.items():
+            records = [{"id": i, "revision": 1, "action": a, "reason": r,
+                        "evidence": e} for i, a, r, e in found]
+            if name == "triage-gate-r2.md":
+                # An extra field is not part of the decision's identity.
+                records[0]["review_axis"] = "code"
+            w.put(name, "```decision-records\n" + json.dumps(records) + "\n```\n")
+        decided = {d["id"]: d for d in current_brief.decisions(w.run)}
+        self.assertEqual(len(decided), 3)
+        for row in decided.values():
+            self.assertEqual(len(row["evidence_by_source"]), 2)
+            self.assertEqual(len(row["sources"]), 2)
+        text = current_brief.decision_text(w.run)
+        self.assertIn("unchanged; replicaCount 1 (triage-gate-r2.md)", text)
 
     def test_final_review_package_receives_declines(self) -> None:
         w = World(self.root / "package")

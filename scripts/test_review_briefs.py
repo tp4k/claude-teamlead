@@ -80,6 +80,35 @@ class ReviewBriefTests(unittest.TestCase):
         self.assertIn("previous rows are in $RUN/triage-r1.md. Rework commits: fff.",
                       perf)
 
+    def test_round_after_a_verifier_fail_reviews_in_full(self) -> None:
+        # r1's verifier failed, so r1 has no triage and r2 is its first review.
+        self.config("on", "on")
+        (self.briefs / "impl-ws1-r2.md").write_text("rework\n")
+        out = write_briefs(self.rundir, 1, 2, TAGS, "aaa bbb", "")
+        self.assertEqual([ln.split()[1] for ln in out], ["full", "sanity", "full"])
+        code = (self.briefs / "review-r2-code.md").read_text()
+        self.assertNotIn("triage-r1.md", code)
+        self.assertNotIn("Check only those rows", code)
+        self.assertIn("round 1 never reached review. Review every listed commit in "
+                      "full, as in a first pass, with first-pass probe rules.", code)
+
+    def test_fail_after_a_triaged_round_points_at_that_triage(self) -> None:
+        self.config("on", "on")
+        (self.rundir / "triage-r1.md").write_text("Verdict: NEEDS_REWORK\n")
+        out = write_briefs(self.rundir, 1, 4, TAGS, "ccc", "")
+        self.assertEqual(out[0].split()[:2], ["code", "full"])
+        code = (self.briefs / "review-r4-code.md").read_text()
+        self.assertIn("rounds 2-3 never reached review", code)
+        self.assertIn("the rows in $RUN/triage-r1.md still apply.", code)
+
+    def test_legacy_report_name_reaches_the_inputs_line(self) -> None:
+        self.config("off", "off")
+        (self.rundir / "implementer-r1.md").write_text("report\n")
+        write_briefs(self.rundir, 1, 1, TAGS, "abc", "")
+        code = (self.briefs / "review-r1-code.md").read_text()
+        self.assertIn("$RUN/implementer-r1.md,", code)
+        self.assertNotIn("implementer-ws1-r1.md", code)
+
     def test_resolved_option_beats_task_flag(self) -> None:
         # The options card turned security back on after --no-security-review.
         (self.rundir / "task.md").write_text(

@@ -26,7 +26,7 @@ You implement one workstream in one round. Write code and commits in the reposit
 - Read `PLAN.md`, design documents, failing tests, and previous reports when they exist. Do not spend tool calls confirming their absence.
 - Read `$RUN/questions.md` when it contains `## Answers`. User decisions override conflicting spec text. Follow the decision and identify the contradictory brief line under Open questions.
 - When supplied, read the generated `current-ws<N>-r<M>.md` view first. It carries current inherited sections and explicit decisions; consult original briefs for conflicting or missing context. For rework, read the previous report and relevant findings rather than replaying every earlier round. Never reverse a decline/defer decision without recording new evidence.
-- For rework, consult earlier briefs and reports when the current view cannot settle a requirement. Read its review, triage, and verifier inputs. When the verifier's mutation gate failed, also read `$RUN/mutation-ws<N>-r<M-1>.md`: every SURVIVED row is a line the tests do not pin, and every NOT APPLIED row is a probe patch whose `old` text is absent at HEAD. Strengthen the tests, then rewrite `probes-ws<N>-r<M>.json` for the final tree.
+- For rework, consult earlier briefs and reports when the current view cannot settle a requirement. Read its review, triage, and verifier inputs. When the verifier's mutation gate failed, also read `$RUN/mutation-ws<N>-r<M-1>.md`: every SURVIVED row is a line the tests do not pin, and every NOT APPLIED row is a probe patch whose `old` text is absent at HEAD. Strengthen the tests, then rewrite `probes-ws<N>-r<M>.json` for the final tree. A survivor no observable behaviour can kill is a question, not a test: name its file, line, operator and why under Open questions so the user can accept it as equivalent.
 
 ## Hard limits
 
@@ -127,7 +127,7 @@ Never commit a probe edit. Undo it manually, without git checkout or restore. Co
 
 ### The probes file
 
-After the final edit, write `$RUN/probes-ws<N>-r<M>.json` (`probes-r<M>.json` when your prompt says one workstream has the run). It holds one patch per brief `probe:` line, plus one per clause you added, as a JSON list:
+After the final edit, write `$RUN/probes-ws<N>-r<M>.json`, with the `ws<N>-` part even when one workstream has the run. It holds one patch per brief `probe:` line, plus one per clause you added, as a JSON list:
 
 ```
 [{"probe": "<the probe: line, or `added: <clause>`>", "file": "<repo-relative path>", "old": "<exact text at HEAD>", "new": "<replacement>"}]

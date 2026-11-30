@@ -41,8 +41,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import current_brief
+import mutate
 import paths
 import run_config
+import run_state
 
 RUNS_ROOT = paths.runs_dir()
 SHA_RE = re.compile(r"\b([0-9a-f]{7,40})\b")
@@ -599,6 +601,47 @@ def deferred_rows(run_dir: Path | None) -> list[str]:
     return [line for line in text.splitlines() if line.strip()]
 
 
+def unreviewed_axes(run_dir: Path | None, repo: Path, head: str) -> list[str]:
+    """Per stream and review axis: the HEAD it last saw, if production code
+    changed since.
+
+    Gate-driven rework rounds pass the verifier and the mutation gate but no
+    stream reviewer, so the final gate is the only review of their delta.
+    """
+    if run_dir is None:
+        return []
+    r = run_state.Run(run_dir)
+    out = []
+    for ws in r.roster:
+        newest = r.round_of(ws)
+        for axis in run_state.AXES:
+            k = next((k for k in range(newest, 0, -1)
+                      if r.phase_file("review", ws, k, f"-{axis}")), 0)
+            ver = r.phase_file("verifier", ws, k) if k else None
+            m = ver and re.search(r"^head:\s*([0-9a-f]{7,40})\b",
+                                  ver.read_text(errors="replace"), re.M)
+            if not m:
+                continue
+            seen = m.group(1)
+            where = f"WS-{ws} {axis}: last reviewed in round {k} at `{seen[:12]}`"
+            if not is_commit(repo, seen):
+                out.append(f"{where}, a commit this repository no longer has: "
+                           "treat the whole diff as unreviewed on this axis")
+                continue
+            names = git(repo, "diff", "--name-only", f"{seen}..{head}")
+            prod = [f for f in names.splitlines()
+                    if mutate.exempt_file(str(repo), f) is None]
+            if prod:
+                out.append(f"{where}; production files changed since: "
+                           + ", ".join(f"`{f}`" for f in prod))
+    return out
+
+
+def is_commit(repo: Path, rev: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), "cat-file", "-e",
+                           f"{rev}^{{commit}}"], capture_output=True).returncode == 0
+
+
 def numstat(repo: Path, base: str, head: str) -> list[tuple[str, str, str]]:
     rows = []
     out = git(repo, "diff", "--numstat", f"{base}..{head}")
@@ -927,6 +970,27 @@ def build_prompt(ctx: dict) -> str:
         add(
             "Report a demoted row that is now a defect as a table row, and a "
             "deferred-work row the head already contradicts under check 6."
+        )
+        add("")
+
+    if ctx.get("unreviewed"):
+        add("## Changes no stream reviewer saw")
+        add("")
+        add(
+            "Gate rework rounds pass the verifier and the mutation gate but no "
+            "stream reviewer, so you are the only review of production code "
+            "changed after these axes last looked:"
+        )
+        add("")
+        for line in ctx["unreviewed"]:
+            add(f"- {line}")
+        add("")
+        add(
+            "Review that delta in full on each axis named, not only as part of "
+            "check 3. Security: trust boundaries, injection into queries or "
+            "commands, authorization and tenant scoping, secrets, and error "
+            "paths that leak data. Perf: work added to hot paths, query shape "
+            "and count, and unbounded growth."
         )
         add("")
 
@@ -1353,6 +1417,8 @@ def main(argv: list[str]) -> int:
             "diff_file": diff_file,
             "notes": notes_to_rejudge(run_dir),
             "deferred": deferred_rows(run_dir),
+            "unreviewed": (unreviewed_axes(run_dir, repo, head_sha)
+                           if args.final_gate else []),
             "followup": followup is not None,
             "followup_head": base if from_followup else None,
         }

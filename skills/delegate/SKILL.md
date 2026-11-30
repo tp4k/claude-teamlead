@@ -238,7 +238,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     `CANNOT_RUN` or a missing status halts without code rework; resolve the execution blocker, then call `next.py $RUN --retry-gate`.
     Triage then writes triage-gate-r<K>.md. Its NEEDS_REWORK rows become rework rounds
     (implementer → verifier with RED run and mutation gate, no per-stream reviewers) and the gate runs
-    again on the new HEAD, until a gate triage at the current HEAD has no blocking row.
+    again on the new HEAD, until a gate triage at the current HEAD has no blocking row. The gate package names each axis's last reviewed HEAD and the production files changed since.
     The gate shares reworkCap with ordinary rework; a rework past it halts for the user.
 11. Any demoted row or deferred refactor → a ledger writer (brief L) appends it to $RUN/deferred-rows.md.
     Post-run follow-ups remain only for out-of-scope rows the user picks, through /teamlead:codex-review step 4.

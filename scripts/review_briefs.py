@@ -99,11 +99,22 @@ def brief(run: Run, ws: int, rnd: int, axis: str, how: str, tag: str,
     lines.append("Settled decisions (verbatim; check factual justifications "
                  "against code):")
     lines.append(settled.strip() or "none")
-    if rnd > 1:
+    last = run.last_triaged(ws, rnd)
+    if last and last == rnd - 1:
         lines.append(
             f"Rework: previous rows are in $RUN/triage-{infix}r{rnd - 1}.md. "
             f"Rework commits: {commits}. Check only those rows and changed lines. "
             "Test-only rework replaces probes with assertion-removal review."
+        )
+    elif rnd > 1:
+        unreviewed = (f"round {last + 1}" if last + 1 == rnd - 1
+                      else f"rounds {last + 1}-{rnd - 1}")
+        lines.append(
+            f"Rework after a verifier FAIL: {unreviewed} never reached review. "
+            f"Review every listed commit in full, as in a first pass, with "
+            "first-pass probe rules"
+            + (f"; the rows in $RUN/triage-{infix}r{last}.md still apply."
+               if last else ".")
         )
     lines.append(f"Output: $RUN/review-{infix}r{rnd}-{axis}.md following the "
                  "review standard. Return VERDICT and file line.")

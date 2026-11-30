@@ -297,8 +297,9 @@ class Router:
     def settled(self, ws: int, rnd: int) -> str:
         """Settled decisions for the reviewer briefs: the coordinator's file,
         else the user's binding answers, else none."""
-        own = self.run / f"settled-{self.r.tag(ws, rnd)}.md"
-        if own.exists():
+        own = run_state.first(self.run / f"settled-ws{ws}-r{rnd}.md",
+                              self.run / f"settled-{self.r.tag(ws, rnd)}.md")
+        if own:
             return (own.read_text(errors="replace") + "\n"
                     + current_brief.decision_text(self.run))
         m = re.search(r"^##\s+Answers\s*$(.*?)(?=^##\s|\Z)",
@@ -703,7 +704,7 @@ class Router:
         return "One workstream in this run: no ws<N>- infix."
 
     def implementer(self, ws: int, rnd: int) -> Spawn:
-        out = self.run / f"implementer-{self.r.tag(ws, rnd)}.md"
+        out = self.run / f"implementer-ws{ws}-r{rnd}.md"
         view = current_brief.write(self.run, ws, rnd)
         if rnd > 1 and not any(
                 e["kind"] == "rework" and e["id"] == f"ws{ws}-r{rnd}"
@@ -771,19 +772,25 @@ class Router:
         """`python3 <plugin>/scripts/<name>`, the path one shell word."""
         return f"python3 {q(self.plugin / 'scripts' / name)}"
 
+    def probes(self, ws: int, rnd: int) -> Path | None:
+        """The implementer's probe file; the tag spelling only for older runs."""
+        if not ws:  # coordinator-fix verification has no brief, so no probes
+            return None
+        return run_state.first(self.run / f"probes-ws{ws}-r{rnd}.json",
+                               self.run / f"probes-{self.r.tag(ws, rnd)}.json")
+
     def verifier_commands(self, cmd: str, check: str, base: str, commits: list[str],
-                          out: Path, reds: list[str]) -> list[str]:
+                          out: Path, reds: list[str],
+                          probes: Path | None = None) -> list[str]:
         lines: list[str] = []
         if reds:
             lines.append(f"{self.script('red_freeze.py')} --repo {q(self.repo)} "
                          f"--run {shlex.quote(cmd)} " + " ".join(reds))
-        probes = out.with_name(out.name.replace("mutation-", "probes-")
-                               .replace(".md", ".json"))
         lines.append(
             f"{self.script('mutate.py')} --repo {q(self.repo)} --base {base} "
             f"--cmd {shlex.quote(cmd)} --commits {' '.join(commits)}"
             + (f" --check-cmd {shlex.quote(check)}" if check else "")
-            + (f" --probes {q(probes)}" if probes.exists() else "")
+            + (f" --probes {q(probes)}" if probes else "")
             + f" --out {q(out)}")
         return lines
 
@@ -793,7 +800,7 @@ class Router:
                         labels: list[str]) -> str:
         base = self.base()
         steps = self.verifier_commands(commands, check, base, commits,
-                                       mutation_out, reds)
+                                       mutation_out, reds, self.probes(ws, rnd))
         n = 1
         extra: list[str] = []
         if reds:
@@ -838,9 +845,14 @@ class Router:
         return Spawn("teamlead:verifier", prompt, out)
 
     def reviewers(self, ws: int, rnd: int) -> list[Spawn]:
-        rep = self.r.report(ws, rnd)
-        assert rep is not None
-        commits = " ".join(self.check_commits(rep))
+        # Rounds a verifier FAIL sent straight to rework were never reviewed.
+        listed: list[str] = []
+        for k in range(self.r.last_triaged(ws, rnd) + 1, rnd + 1):
+            rep = self.r.report(ws, k)
+            if rep is None:
+                raise Halt(f"no implementer report for WS-{ws} round {k}")
+            listed += [c for c in self.check_commits(rep) if c not in listed]
+        commits = " ".join(listed)
         lines = review_briefs.write_briefs(
             self.run, ws, rnd, self.tags(ws), commits, self.settled(ws, rnd))
         out: list[Spawn] = []
@@ -862,14 +874,15 @@ class Router:
         tag = self.r.tag(ws, rnd)
         reviews = [self.r.phase_file("review", ws, rnd, f"-{a}")
                    for a in self.r.axes(ws, rnd)]
-        prev = self.r.phase_file("triage", ws, rnd - 1) if rnd > 1 else None
+        last = self.r.last_triaged(ws, rnd)
+        prev = self.r.phase_file("triage", ws, last) if last else None
         out = self.run / f"triage-{tag}.md"
         nxt = self.r.brief(ws, rnd + 1)
         lines = [
             self.head_line(),
             f"Workstream: WS-{ws}. Round: {rnd}. {self.infix_line()}",
             "Reviews: " + ", ".join(str(p) for p in reviews if p) + ". Previous "
-            f"triage: {prev if prev else 'none in round 1'}.",
+            f"triage: {prev if prev else 'none (no earlier round was reviewed)'}.",
             f"Current decisions: {current_brief.write_decisions(self.run)}. "
             "Preserve fix/decline/defer decisions unless new evidence changes them.",
             f"Rework count before this round: {rnd - 1}. reworkCap: {self.r.cap}.",
@@ -1056,15 +1069,17 @@ class Router:
             if kind == "impl":
                 if rnd == 1 or self.r.report(ws, rnd) is not None:
                     continue
-                output = self.run / f"implementer-{self.r.tag(ws, rnd)}.md"
+                output = self.run / f"implementer-ws{ws}-r{rnd}.md"
+                legacy = self.run / f"implementer-{self.r.tag(ws, rnd)}.md"
             else:
-                output = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
+                output = legacy = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
                 if (output.exists()
                         and output.stat().st_mtime_ns >= brief.stat().st_mtime_ns):
                     continue
             # A dispatched writer may still be working even without a report.
             expects = as_dict(self.state.get("dispatch")).get("expects", [])
-            if str(output) in expects:
+            # A dispatch from before the ws<N>- report name used the tag spelling.
+            if str(output) in expects or str(legacy) in expects:
                 return Plan(
                     halt=f"Cannot retry gate while {output.name} is pending; "
                          "wait for the dispatched writer first", code=1,

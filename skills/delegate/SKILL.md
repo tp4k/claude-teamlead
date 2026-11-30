@@ -257,7 +257,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
 
 ## Pointer briefs — the only prompts you write
 
-Use absolute paths for `$RUN` and `$PLUGIN` in every prompt. Apply the documented workstream filename infix to every output path. Templates show single-workstream filenames unless stated otherwise. Kickoff prints `PLUGIN_ROOT=`. A prompt does not expand shell placeholders. Resolve any role or format reference before dispatch.
+Use absolute paths for `$RUN` and `$PLUGIN` in every prompt. Apply the documented workstream filename infix to every output path, except the implementer-owned and coordinator-owned per-stream files (`implementer-`, `probes-`, `settled-`), which are always `ws<N>-r<M>`. Templates show single-workstream filenames unless stated otherwise. Kickoff prints `PLUGIN_ROOT=`. A prompt does not expand shell placeholders. Resolve any role or format reference before dispatch.
 
 The seven pipeline agents load their own roles, tools, and models. Briefs supply per-run facts. Do not duplicate those definitions. Each template is complete except for its indicated substitutions and applicable conditional lines.
 

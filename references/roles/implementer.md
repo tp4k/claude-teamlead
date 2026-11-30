@@ -127,7 +127,7 @@ Never commit a probe edit. Undo it manually, without git checkout or restore. Co
 
 ### The probes file
 
-After the final edit, write `$RUN/probes-ws<N>-r<M>.json` (`probes-r<M>.json` when your prompt says one workstream has the run). It holds one patch per brief `probe:` line, plus one per clause you added, as a JSON list:
+After the final edit, write `$RUN/probes-ws<N>-r<M>.json`, with the `ws<N>-` part even when one workstream has the run. It holds one patch per brief `probe:` line, plus one per clause you added, as a JSON list:
 
 ```
 [{"probe": "<the probe: line, or `added: <clause>`>", "file": "<repo-relative path>", "old": "<exact text at HEAD>", "new": "<replacement>"}]

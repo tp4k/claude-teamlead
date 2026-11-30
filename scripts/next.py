@@ -672,12 +672,13 @@ class Router:
                 or self.mutation(ws, rnd) != "FAIL"
                 or eq.stat().st_mtime_ns <= mut.stat().st_mtime_ns):
             return False
+        seen = SNAPSHOT_HEAD.search(ver.read_text(errors="replace"))
+        if (not seen or self.resolve(seen.group(1)) != self.head()
+                or self.git("status", "--porcelain")[1]):
+            return False
         if nxt.exists():
-            seen = SNAPSHOT_HEAD.search(ver.read_text(errors="replace"))
             if (self.r.report(ws, rnd + 1) is not None
-                    or "Written by next.py" not in nxt.read_text(errors="replace")
-                    or not seen or self.resolve(seen.group(1)) != self.head()
-                    or self.git("status", "--porcelain")[1]):
+                    or "Written by next.py" not in nxt.read_text(errors="replace")):
                 return False
         elif not cap_reached(rnd, self.r.cap):
             return False
@@ -692,6 +693,12 @@ class Router:
             if brief.exists():
                 brief.rename(archive / brief.name)
         run_metrics.drop_event(self.run, "rework", f"ws{ws}-r{rnd + 1}")
+        # The printed rework dispatches never ran: their open phases would
+        # leave the run's time total unknown. A batch with other streams stays.
+        label = re.compile(rf"implementer — WS-{ws} round {rnd + 1} \[\d+\]")
+        dropped = run_metrics.drop_open_phases(self.run, label)
+        if as_dict(self.state.get("dispatch")).get("metricPhase") in dropped:
+            self.state.pop("dispatch", None)
         return True
 
     def rework(self, ws: int, rnd: int, rep: Path, ver: Path) -> Need | None:

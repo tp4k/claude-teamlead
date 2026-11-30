@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 import time
 from pathlib import Path
@@ -126,6 +127,19 @@ def drop_event(run: Path, kind: str, ident: str) -> None:
     data["events"] = [e for e in data["events"]
                       if (e["kind"], e["id"]) != (kind, ident)]
     save(run, data)
+
+
+def drop_open_phases(run: Path, name: re.Pattern[str]) -> list[str]:
+    """Take back unfinished phases whose dispatch never ran, e.g. a retired rework."""
+    if not (run / "metrics.json").exists():
+        return []
+    data = read(run)
+    gone = [k for k, v in data["phases"].items()
+            if v.get("finished") is None and name.fullmatch(k)]
+    for k in gone:
+        del data["phases"][k]
+    save(run, data)
+    return gone
 
 
 def totals(run: Path) -> dict:

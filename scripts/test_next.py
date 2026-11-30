@@ -736,6 +736,9 @@ def case_accepted_equivalent_mutant_reverifies_the_same_round(tmp: Path) -> None
           and (w.run / "briefs/impl-ws1-r2.md").exists()
           and any(e["id"] == "ws1-r2" for e in run_metrics.read(w.run)["events"]),
           r.detail())
+    before = run_metrics.read(w.run)["phases"]
+    rework_phase = json.loads((w.run / "next-state.json").read_text())[
+        "dispatch"]["metricPhase"]
     waived = [{"file": "app.py", "op": "delete-line", "line_text": "x = 1",
                "mutated": "", "reason": "dead store", "decision": "D-7 accept"}]
     eq = w.put("equivalents-ws1.json", json.dumps(waived))
@@ -789,6 +792,11 @@ def case_accepted_equivalent_mutant_reverifies_the_same_round(tmp: Path) -> None
                            "mutation-r1.md", "verifier-r1.md"]
           and not any(e.get("kind") == "rework" for e in events),
           r.detail() + f" archived={archived} events={events}")
+    phases = run_metrics.read(w.run)["phases"]
+    check("the retired rework's open phases are taken back with its event",
+          rework_phase in before and not any(
+              k.startswith("implementer — WS-1 round 2") for k in phases),
+          f"rework_phase={rework_phase} phases={list(phases)}")
 
 
 
@@ -801,6 +809,9 @@ def case_accepted_equivalent_mutant_reverifies_at_the_cap(tmp: Path) -> None:
     w.step()
     w.report(1, 2, [w.commit("rework")])
     w.verifier(1, 2, "FAIL")
+    verified = w.head()
+    with (w.run / "verifier-r2.md").open("a") as f:
+        f.write(f"head: {verified}\n")
     w.mutation(1, 2, ok=False)
     r = w.step()
     check("setup: a survivor at the cap halts with no next brief",
@@ -812,6 +823,12 @@ def case_accepted_equivalent_mutant_reverifies_at_the_cap(tmp: Path) -> None:
          "reason": "dead store", "decision": "D-7 accept"}]))
     mut = w.run / "mutation-r2.md"
     os.utime(eq, ns=(mut.stat().st_mtime_ns + 10**9,) * 2)
+    w.commit("more work after the cap halt")
+    r = w.step("--redo")
+    check("at the cap, a HEAD past the verified head still blocks the re-verify",
+          not r.kinds() and not (w.run / "report-history").exists(), r.detail())
+    subprocess.run(["git", "-C", str(w.repo), "reset", "-q", "--hard", verified],
+                   check=True)
     r = w.step("--redo")
     p = (r.prompts("teamlead:verifier") or [""])[0]
     check("an accepted survivor at the cap re-verifies that round instead of halting",

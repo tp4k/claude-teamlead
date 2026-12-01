@@ -1110,7 +1110,12 @@ def build_prompt(ctx: dict) -> str:
         "Read every doc, deferred-work row and PR-body claim the change "
         "touches or relies on, and check each against the code and tests "
         "at the head above. A claim with no supporting line, or a row the "
-        "head already contradicts, is a finding."
+        "head already contradicts, is a finding. If the package lists a PR body "
+        "(for example `pr-body.md`), check its claims too. If it lists none "
+        "there is no PR body to compare (a local-only branch has no PR): "
+        "skip only the PR-body comparison, keep checking docs and "
+        "deferred-work rows, say so in `## Verified for this review`, and do "
+        "not treat it as an unresolved check or as CANNOT_RUN."
     )
     add("")
 
@@ -1190,7 +1195,8 @@ def build_prompt(ctx: dict) -> str:
         "`Verification: CANNOT_RUN`. COMPLETE means all essential checks were settled "
         "by executed probes or explicit code evidence; it does not mean no defects. "
         "For CANNOT_RUN, include `Unresolved check: <essential scenario and execution "
-        "blocker>` and the command to retry. An unexecuted essential probe prevents "
+        "blocker>` and the command to retry. A missing PR body is never such a "
+        "blocker. An unexecuted essential probe prevents "
         "approval even when routine suites passed. Distinguish optional unchecked "
         "areas from essential unresolved checks."
     )

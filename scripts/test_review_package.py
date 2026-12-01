@@ -1197,6 +1197,18 @@ DEMOTED_LINES = (
 REJUDGE_HEADING = "## Notes to re-judge"
 
 
+def case_gate_no_pr_body_is_not_cannot_run(tmp: Path) -> None:
+    _, run, base = scaffold(tmp, None)
+    out, _ = package(tmp, run, base)
+    prompt = (out / "PROMPT.md").read_text()
+    check(
+        "a missing PR body is skipped, never an unresolved check or CANNOT_RUN",
+        "there is no PR body to compare" in prompt
+        and "A missing PR body is never such a blocker" in prompt,
+        prompt[prompt.find("6. **Docs"):][:500],
+    )
+
+
 def case_gate_lenses_in_rubric(tmp: Path) -> None:
     _, run, base = scaffold(tmp, None)
     out, _ = package(tmp, run, base)
@@ -1375,6 +1387,7 @@ def case_cumulative_two_runs(tmp: Path) -> None:
 CASES = [
     case_cumulative_two_runs,
     case_gate_lenses_in_rubric,
+    case_gate_no_pr_body_is_not_cannot_run,
     case_requirement_authority_reaches_both_rubrics,
     case_notes_to_rejudge,
     case_no_triage_no_section,

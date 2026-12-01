@@ -1110,11 +1110,12 @@ def build_prompt(ctx: dict) -> str:
         "Read every doc, deferred-work row and PR-body claim the change "
         "touches or relies on, and check each against the code and tests "
         "at the head above. A claim with no supporting line, or a row the "
-        "head already contradicts, is a finding. The package carries no PR "
-        "body. Compare one only if this prompt or the package supplies it; "
-        "otherwise there is no PR body to compare (a local-only branch has "
-        "no PR), so skip that axis, say so in `## Verified for this review` "
-        "and do not treat it as an unresolved check or as CANNOT_RUN."
+        "head already contradicts, is a finding. If the package lists a PR body "
+        "(for example `pr-body.md`), check its claims too. If it lists none "
+        "there is no PR body to compare (a local-only branch has no PR): "
+        "skip only the PR-body comparison, keep checking docs and "
+        "deferred-work rows, say so in `## Verified for this review`, and do "
+        "not treat it as an unresolved check or as CANNOT_RUN."
     )
     add("")
 

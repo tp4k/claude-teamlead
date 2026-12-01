@@ -1203,7 +1203,8 @@ def case_gate_no_pr_body_is_not_cannot_run(tmp: Path) -> None:
     prompt = (out / "PROMPT.md").read_text()
     check(
         "a missing PR body is skipped, never an unresolved check or CANNOT_RUN",
-        "there is no PR body to compare" in prompt
+        "skip only the PR-body comparison" in prompt
+        and "The package carries no PR body" not in prompt
         and "A missing PR body is never such a blocker" in prompt,
         prompt[prompt.find("6. **Docs"):][:500],
     )

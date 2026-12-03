@@ -42,6 +42,9 @@ and the head each Codex gate saw):
     RED and mutation commands as `(cd <dir> && <cmd>)`; a bad one halts.
   * `reworkCap` counts reworks, ordinary and gate-driven alike (see
     run_state.cap_reached); a rework past it halts.
+  * A rework round whose report lists no commits takes the `coordinator-fix:`
+    commits made since the previous round's verified `head:`, and they go
+    through that round's verifier and reviewers. With none it halts.
   * `coordinator-fix:` commits are verified (verifier-fix-<k>.md) before the
     gate. The gate (codexCodeReview) packages the whole diff, waits for
     run_codex_review.py, falls back to the Opus reviewer when Codex failed
@@ -499,6 +502,19 @@ class Router:
                 full.append(sha)
         return full
 
+    def round_commits(self, ws: int, rnd: int, rep: Path) -> list[str]:
+        """The report's commits; a rework round that made none takes over the
+        `coordinator-fix:` commits since the previous round's verified head, so
+        they face this round's verifier, mutation gate and reviewers. With no
+        such commit a report that claims no work still halts."""
+        prev = self.r.phase_file("verifier", ws, rnd - 1) if rnd > 1 else None
+        seen = SNAPSHOT_HEAD.search(prev.read_text(errors="replace")) if prev else None
+        if self.listed_commits(rep) or not seen:
+            return self.check_commits(rep)
+        fixes = [c for c, s in self.between(self.resolve(seen.group(1)), self.head())
+                 if s.startswith("coordinator-fix:")]
+        return fixes or self.check_commits(rep)
+
     def red_hashes(self, rep: Path) -> list[str]:
         found: list[str] = []
         for ln in rep.read_text(errors="replace").splitlines():
@@ -583,7 +599,7 @@ class Router:
                        "it")
         ver = r.phase_file("verifier", ws, rnd)
         if ver is None:
-            self.check_commits(rep)
+            self.round_commits(ws, rnd, rep)
             return Need("verify", ws, rnd)
         tri = r.phase_file("triage", ws, rnd)
         if tri is None:
@@ -900,7 +916,7 @@ class Router:
         rep = self.r.report(ws, rnd)
         assert rep is not None
         cmds, check, labels = self.effective_commands(ws, rnd, True)
-        commits = self.check_commits(rep)
+        commits = self.round_commits(ws, rnd, rep)
         tag = self.r.tag(ws, rnd)
         out = self.run / f"verifier-{tag}.md"
         prompt = self.verifier_prompt(
@@ -919,7 +935,7 @@ class Router:
             rep = self.r.report(ws, k)
             if rep is None:
                 raise Halt(f"no implementer report for WS-{ws} round {k}")
-            listed += [c for c in self.check_commits(rep) if c not in listed]
+            listed += [c for c in self.round_commits(ws, k, rep) if c not in listed]
         commits = " ".join(listed)
         lines = review_briefs.write_briefs(
             self.run, ws, rnd, self.tags(ws), commits, self.settled(ws, rnd))

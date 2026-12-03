@@ -1979,6 +1979,76 @@ def case_sibling_rework_reverifies_a_passed_stream(tmp: Path) -> None:
           r.kinds().count("code-review") == 2, r.detail())
 
 
+def case_commitless_rework_takes_the_coordinator_fix(tmp: Path) -> None:
+    def failed_then_empty(w: World) -> str:
+        """Round 1 failed its mutation gate; round 2 made no commit."""
+        w.pin_base()
+        work = w.commit("work")
+        w.report(1, 1, [work])
+        w.put("verifier-r1.md", f"# Verifier\n\nOUTCOME: PASS\n\nhead: {w.head()}\n")
+        w.mutation(1, 1, ok=False)
+        w.step()  # writes the rework brief impl-ws1-r2.md
+        w.put("implementer-ws1-r2.md",
+              "# Implementer report — WS-1 — round 2\n\n## Commits\n\nnone\n\n"
+              "```\nstatus: done\nconfidence: high — killed elsewhere\n"
+              "commits: none\n```\n")
+        return work
+
+    w = World(tmp / "nofix")
+    failed_then_empty(w)
+    r = w.step()
+    check("a rework round with no commits and no coordinator fix still halts",
+          r.code == 1 and "lists no commits" in r.out and not r.kinds(), r.detail())
+
+    w = World(tmp / "fix")
+    work = failed_then_empty(w)
+    fix = w.commit("coordinator-fix: test the survivor")
+    r = w.step()
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    mut = next((ln for ln in p.splitlines() if "mutate.py" in ln), "")
+    words = shlex.split(mut) if mut else []
+    commits = words[words.index("--commits") + 1:][:2] if "--commits" in words else []
+    check("a commit-less rework round followed by a coordinator-fix → that round's "
+          "verifier re-runs round 1's mutants with the fix in place",
+          r.code == 0 and r.kinds() == ["teamlead:verifier"]
+          and commits == [work, fix]
+          and f"{w.run}/verifier-r2.md" in r.out, r.detail())
+    w.put("verifier-r2.md", f"# Verifier\n\nOUTCOME: PASS\n\nhead: {w.head()}\n")
+    w.mutation(1, 2)
+    r = w.step()
+    check("…and its reviewers see the fix commit",
+          bool(r.prompts("code-review"))
+          and fix in w.read("briefs/review-r2-code.md"), r.detail())
+
+    w = World(tmp / "bounded")
+    work = failed_then_empty(w)
+    fix = w.commit("coordinator-fix: a")
+    w.put("verifier-r2.md", f"# Verifier\n\nOUTCOME: PASS\n\nhead: {w.head()}\n")
+    w.mutation(1, 2, ok=False)
+    w.step()  # writes the rework brief impl-ws1-r3.md
+    later = w.commit("coordinator-fix: b, after round 2 was verified")
+    ordinary = w.commit("round 3")
+    w.report(1, 3, [ordinary])
+    w.put("verifier-r3.md", f"# Verifier\n\nOUTCOME: PASS\n\nhead: {w.head()}\n")
+    w.mutation(1, 3)
+    r = w.step()
+    brief = w.read("briefs/review-r3-code.md")
+    check("an adopted range ends at its round's verified head: a later fix is not "
+          "credited to that round",
+          bool(r.prompts("code-review"))
+          and all(c in brief for c in (work, fix, ordinary)) and later not in brief,
+          r.detail())
+
+    w = World(tmp / "divergent")
+    failed_then_empty(w)
+    git(w.repo, "checkout", "-q", "-b", "sibling", w.base)
+    w.commit("coordinator-fix: on another history")
+    r = w.step()
+    check("a previous verified head off HEAD's history adopts nothing → halt",
+          r.code == 1 and "implementer-ws1-r2.md lists no commits" in r.out
+          and not r.kinds(), r.detail())
+
+
 def case_baseline_absent_at_base_does_not_halt(tmp: Path) -> None:
     def baseline(w: World, row: str) -> Result:
         w.put("briefs/impl-ws1-r1.md", VERIFICATION + "cwd: pkg\n"
@@ -2123,6 +2193,7 @@ def case_gate_retry_preserves_started_work(tmp: Path) -> None:
 
 
 CASES = [
+    case_commitless_rework_takes_the_coordinator_fix,
     case_gate_retry_waits_for_a_legacy_named_dispatch,
     case_gate_retry_preserves_started_work,
     case_incomplete_gate_retry,

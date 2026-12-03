@@ -363,7 +363,7 @@ for suite in scripts/test_*.py; do python3 "$suite"; done
 ruff check .
 ```
 
-CI runs the same two things on Python 3.10 through 3.13.
+CI runs the same two things on Python 3.10 through 3.13. The loop alone already covers both: `scripts/test_lint.py` runs `ruff check .` and fails unless ruff is the version CI pins.
 
 ## License
 

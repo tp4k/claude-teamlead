@@ -42,6 +42,10 @@ and the head each Codex gate saw):
     RED and mutation commands as `(cd <dir> && <cmd>)`; a bad one halts.
   * `reworkCap` counts reworks, ordinary and gate-driven alike (see
     run_state.cap_reached); a rework past it halts.
+  * A rework round whose report lists no commits takes the previous round's
+    commits plus the `coordinator-fix:` commits made since its verified
+    `head:`, and they go through that round's verifier (and its reviewers,
+    unless a gate triage drove the round). With no such fix it halts.
   * `coordinator-fix:` commits are verified (verifier-fix-<k>.md) before the
     gate. The gate (codexCodeReview) packages the whole diff, waits for
     run_codex_review.py, falls back to the Opus reviewer when Codex failed
@@ -499,6 +503,31 @@ class Router:
                 full.append(sha)
         return full
 
+    def round_commits(self, ws: int, rnd: int, rep: Path) -> list[str]:
+        """The report's commits; a rework round that made none takes over the
+        `coordinator-fix:` commits since the previous round's verified head,
+        after the previous round's own commits, so the mutation gate re-runs
+        the mutants that failed it with the fix in place. The range ends at
+        this round's verified head, once there is one. With no such commit a
+        report that claims no work still halts."""
+        def head_of(k: int) -> str:
+            ver = self.r.phase_file("verifier", ws, k)
+            m = SNAPSHOT_HEAD.search(ver.read_text(errors="replace")) if ver else None
+            return self.resolve(m.group(1)) if m else ""
+        prev = self.r.report(ws, rnd - 1) if rnd > 1 else None
+        since = head_of(rnd - 1) if prev else ""
+        until = head_of(rnd) or self.head()
+        if (self.listed_commits(rep) or not since
+                or not self.is_ancestor(since, until)):
+            return self.check_commits(rep)
+        fixes = [c for c, s in self.between(since, until)
+                 if s.startswith("coordinator-fix:")]
+        if not fixes:
+            return self.check_commits(rep)
+        assert prev is not None
+        earlier = self.round_commits(ws, rnd - 1, prev)
+        return [c for c in earlier if c not in fixes] + fixes
+
     def red_hashes(self, rep: Path) -> list[str]:
         found: list[str] = []
         for ln in rep.read_text(errors="replace").splitlines():
@@ -583,7 +612,7 @@ class Router:
                        "it")
         ver = r.phase_file("verifier", ws, rnd)
         if ver is None:
-            self.check_commits(rep)
+            self.round_commits(ws, rnd, rep)
             return Need("verify", ws, rnd)
         tri = r.phase_file("triage", ws, rnd)
         if tri is None:
@@ -900,7 +929,7 @@ class Router:
         rep = self.r.report(ws, rnd)
         assert rep is not None
         cmds, check, labels = self.effective_commands(ws, rnd, True)
-        commits = self.check_commits(rep)
+        commits = self.round_commits(ws, rnd, rep)
         tag = self.r.tag(ws, rnd)
         out = self.run / f"verifier-{tag}.md"
         prompt = self.verifier_prompt(
@@ -919,7 +948,7 @@ class Router:
             rep = self.r.report(ws, k)
             if rep is None:
                 raise Halt(f"no implementer report for WS-{ws} round {k}")
-            listed += [c for c in self.check_commits(rep) if c not in listed]
+            listed += [c for c in self.round_commits(ws, k, rep) if c not in listed]
         commits = " ".join(listed)
         lines = review_briefs.write_briefs(
             self.run, ws, rnd, self.tags(ws), commits, self.settled(ws, rnd))
@@ -1073,8 +1102,7 @@ class Router:
             self.run / f"mutation-fix-{k}.md",
             f"Inputs: the `## Verification commands` of every brief in "
             f"{self.run}/briefs/ (latest round), {self.run}/repo.txt. The commits "
-            "under test were made by the coordinator after the streams were "
-            "approved.",
+            "under test were made by the coordinator.",
             f"Coordinator fix verification {k}. {self.infix_line()}", labels)
         plan = Plan(step=f"verifier gate — coordinator-fix commits (verification {k})")
         plan.spawns.append(Spawn("teamlead:verifier", prompt, out))

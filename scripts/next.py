@@ -42,9 +42,10 @@ and the head each Codex gate saw):
     RED and mutation commands as `(cd <dir> && <cmd>)`; a bad one halts.
   * `reworkCap` counts reworks, ordinary and gate-driven alike (see
     run_state.cap_reached); a rework past it halts.
-  * A rework round whose report lists no commits takes the `coordinator-fix:`
-    commits made since the previous round's verified `head:`, and they go
-    through that round's verifier and reviewers. With none it halts.
+  * A rework round whose report lists no commits takes the previous round's
+    commits plus the `coordinator-fix:` commits made since its verified
+    `head:`, and they go through that round's verifier (and its reviewers,
+    unless a gate triage drove the round). With no such fix it halts.
   * `coordinator-fix:` commits are verified (verifier-fix-<k>.md) before the
     gate. The gate (codexCodeReview) packages the whole diff, waits for
     run_codex_review.py, falls back to the Opus reviewer when Codex failed
@@ -504,16 +505,26 @@ class Router:
 
     def round_commits(self, ws: int, rnd: int, rep: Path) -> list[str]:
         """The report's commits; a rework round that made none takes over the
-        `coordinator-fix:` commits since the previous round's verified head, so
-        they face this round's verifier, mutation gate and reviewers. With no
-        such commit a report that claims no work still halts."""
-        prev = self.r.phase_file("verifier", ws, rnd - 1) if rnd > 1 else None
-        seen = SNAPSHOT_HEAD.search(prev.read_text(errors="replace")) if prev else None
-        if self.listed_commits(rep) or not seen:
+        `coordinator-fix:` commits since the previous round's verified head,
+        after the previous round's own commits, so the mutation gate re-runs
+        the mutants that failed it with the fix in place. The range ends at
+        this round's verified head, once there is one. With no such commit a
+        report that claims no work still halts."""
+        def head_of(k: int) -> str:
+            ver = self.r.phase_file("verifier", ws, k)
+            m = SNAPSHOT_HEAD.search(ver.read_text(errors="replace")) if ver else None
+            return self.resolve(m.group(1)) if m else ""
+        prev = self.r.report(ws, rnd - 1) if rnd > 1 else None
+        since, until = (head_of(rnd - 1), head_of(rnd) or self.head()) if prev else ("", "")
+        if (self.listed_commits(rep) or not since
+                or not self.is_ancestor(since, until)):
             return self.check_commits(rep)
-        fixes = [c for c, s in self.between(self.resolve(seen.group(1)), self.head())
+        fixes = [c for c, s in self.between(since, until)
                  if s.startswith("coordinator-fix:")]
-        return fixes or self.check_commits(rep)
+        if not fixes:
+            return self.check_commits(rep)
+        assert prev is not None
+        return [c for c in self.round_commits(ws, rnd - 1, prev) if c not in fixes] + fixes
 
     def red_hashes(self, rep: Path) -> list[str]:
         found: list[str] = []
@@ -1089,8 +1100,7 @@ class Router:
             self.run / f"mutation-fix-{k}.md",
             f"Inputs: the `## Verification commands` of every brief in "
             f"{self.run}/briefs/ (latest round), {self.run}/repo.txt. The commits "
-            "under test were made by the coordinator after the streams were "
-            "approved.",
+            "under test were made by the coordinator.",
             f"Coordinator fix verification {k}. {self.infix_line()}", labels)
         plan = Plan(step=f"verifier gate — coordinator-fix commits (verification {k})")
         plan.spawns.append(Spawn("teamlead:verifier", prompt, out))

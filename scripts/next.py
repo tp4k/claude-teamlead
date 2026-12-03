@@ -515,7 +515,8 @@ class Router:
             m = SNAPSHOT_HEAD.search(ver.read_text(errors="replace")) if ver else None
             return self.resolve(m.group(1)) if m else ""
         prev = self.r.report(ws, rnd - 1) if rnd > 1 else None
-        since, until = (head_of(rnd - 1), head_of(rnd) or self.head()) if prev else ("", "")
+        since = head_of(rnd - 1) if prev else ""
+        until = head_of(rnd) or self.head()
         if (self.listed_commits(rep) or not since
                 or not self.is_ancestor(since, until)):
             return self.check_commits(rep)
@@ -524,7 +525,8 @@ class Router:
         if not fixes:
             return self.check_commits(rep)
         assert prev is not None
-        return [c for c in self.round_commits(ws, rnd - 1, prev) if c not in fixes] + fixes
+        earlier = self.round_commits(ws, rnd - 1, prev)
+        return [c for c in earlier if c not in fixes] + fixes
 
     def red_hashes(self, rep: Path) -> list[str]:
         found: list[str] = []

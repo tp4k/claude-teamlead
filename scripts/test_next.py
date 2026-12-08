@@ -1559,6 +1559,19 @@ def case_gate_docs_fix_commit_none_reruns_the_gate(tmp: Path) -> None:
           and "final-report.md" not in r.out and "2" in gates
           and gates["2"].get("head") == head, r.detail())
 
+    w.codex_review(2)
+    w.step()
+    w.gate_triage(2, "NEEDS_REWORK", "docs_only=yes")
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix — `$RUN/pr-body.md` again\n")
+    r = w.step()
+    check("gate 2 rewrites the brief → a new writer", r.kinds() == ["teamlead:writer"],
+          r.detail())
+    r = w.step("--retry-gate")
+    check("a retry is refused while that writer is out", r.code == 1, r.detail())
+    r = w.step(timeout=1)
+    check("the refused retry keeps the wait on the rewrite: no duplicate writer",
+          r.code == 3 and "RETRY:" in r.out and not r.kinds(), r.detail())
+
 # ------------------------------------------------------------------ the gate
 
 def case_approved_routes_to_codex_gate(tmp: Path) -> None:

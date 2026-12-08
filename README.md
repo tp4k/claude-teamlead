@@ -62,7 +62,7 @@ flowchart TD
       SEC["9 · security review"]
       PERF["9 · performance review"]
       TRIAGE["10 · triage — opus agent<br/>worst verdict wins, one row per defect"]
-      DOCS["teamlead:writer · docs-fix: commit<br/>docs-only rows, no re-review"]
+      DOCS["teamlead:writer · docs-fix: commit or commit=none<br/>docs-only rows, no re-review"]
       GATE["10a · Codex final gate<br/>the whole diff, Opus fallback if Codex cannot run<br/>triaged into triage-gate-rK.md"]
     end
 

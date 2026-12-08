@@ -1229,13 +1229,17 @@ class Router:
                         and output.stat().st_mtime_ns >= brief.stat().st_mtime_ns):
                     continue
             # A dispatched writer may still be working even without a report.
-            expects = as_dict(self.state.get("dispatch")).get("expects", [])
+            sent = as_dict(self.state.get("dispatch"))
+            expects = sent.get("expects", [])
             # A dispatch from before the ws<N>- report name used the tag spelling.
             if str(output) in expects or str(legacy) in expects:
+                # Keep the rewrite baselines, or the next call accepts the old report.
                 return Plan(
                     halt=f"Cannot retry gate while {output.name} is pending; "
                          "wait for the dispatched writer first", code=1,
-                    expects=[Path(str(path)) for path in expects])
+                    expects=[Path(str(path)) for path in expects],
+                    rewritten={k: as_int(v) for k, v in
+                               as_dict(sent.get("rewritten")).items()})
             pending.append(brief)
         if pending:
             archive = self.run / "archive" / f"gate-r{g}-retry-{time.time_ns()}"

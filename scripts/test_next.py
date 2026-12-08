@@ -1466,6 +1466,45 @@ def case_docs_fix_commit_none(tmp: Path) -> None:
     check("commit=none for a writer next.py never dispatched → halt",
           r.code == 1 and "did not dispatch" in r.out, r.detail())
 
+    w5 = World(tmp / "rewritten")
+    docs_round(w5)
+    w5.step()
+    w5.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    w5.step()
+    w5.codex_review(1)
+    w5.step()
+    w5.gate_triage(1, "NEEDS_REWORK", "docs_only=yes")
+    w5.put("briefs/docs-ws1-r1.md", "# Docs fix — gate row, `$RUN/pr-body.md`\n")
+    r = w5.step()
+    check("a gate rewrites an accepted commit=none round's brief → a new writer, "
+          "not a halt", r.code == 0 and r.kinds() == ["teamlead:writer"],
+          r.detail())
+
+
+def case_docs_writers_run_one_at_a_time(tmp: Path) -> None:
+    w = World(tmp, streams=2)
+    w.pin_base()
+    for ws in (1, 2):
+        w.finished_round(ws, 1, "NEEDS_REWORK")
+        (w.run / "briefs" / f"impl-ws{ws}-r2.md").unlink()
+        w.put(f"briefs/docs-ws{ws}-r1.md", f"# Docs fix WS-{ws}\n")
+    r = w.step()
+    check("two docs rounds → one writer at a time, so a sibling's docs-fix: commit "
+          "cannot move HEAD under a commit=none writer",
+          r.code == 0 and r.kinds() == ["teamlead:writer"]
+          and "WS-1." in r.prompts("teamlead:writer")[0], r.detail())
+    fix = w.commit("docs-fix: WS-1 rows", "README.md")
+    w.put("docs-fix-ws1-r1.md", f"DOCS_FIXED rows=1 commit={fix}\n")
+    r = w.step()
+    check("…then the second writer, dispatched at the new HEAD",
+          r.kinds() == ["teamlead:writer"]
+          and "WS-2." in r.prompts("teamlead:writer")[0], r.detail())
+    w.put("docs-fix-ws2-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w.step()
+    check("…whose commit=none is accepted → the Codex gate",
+          r.code == 0 and any("review_package.py" in c for c in r.commands())
+          and "halt:" not in r.out, r.detail())
+
 
 def case_gate_docs_fix_commit_none_reruns_the_gate(tmp: Path) -> None:
     w = World(tmp)
@@ -2299,6 +2338,7 @@ CASES = [
     case_needs_decision_logged,
     case_docs_only_routes_to_writer,
     case_docs_fix_commit_none,
+    case_docs_writers_run_one_at_a_time,
     case_approved_routes_to_codex_gate,
     case_gate_loops_until_clean,
     case_gate_triage_is_stale_after_new_commits,

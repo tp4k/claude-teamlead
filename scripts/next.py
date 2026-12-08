@@ -25,6 +25,8 @@ and the head each Codex gate saw):
     so no verifier runs beside a writer. Verifiers are the exception: they move
     HEAD (the RED run) and patch files (the mutation gate) in the one shared
     repo, so they are serialised, lowest workstream first, one per call.
+    Docs writers are too, so a sibling's `docs-fix:` commit never moves HEAD
+    under a `commit=none` writer.
   * The commits a report lists are looked up before a verifier is paid for:
     they must exist, descend from the base and be on HEAD's history.
   * The verifier's prompt carries the RED run (`red_freeze.py --run`, this
@@ -590,7 +592,7 @@ class Router:
         """
         heads = self.docs_heads()
         key = self.docs_key(brief)
-        start = heads.get(key)
+        start = str(heads.get(key) or "")
         if start == "accepted":
             return
         if not start:
@@ -670,7 +672,9 @@ class Router:
             return None
         if docs.exists():
             out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
-            if not out.exists():
+            # A report older than its brief answered an earlier version of it.
+            if (not out.exists()
+                    or out.stat().st_mtime_ns < docs.stat().st_mtime_ns):
                 return Need("writer", ws, rnd)
             self.check_docs_fix(out, docs)
             return None
@@ -1068,7 +1072,9 @@ class Router:
             "verification resource: shared-database" in
             self.r.brief(n.ws, n.rnd).read_text()
             for n in batch)
-        if batch[0].kind == "verify" or shared_database:
+        # One writer at a time: a sibling's docs-fix: commit would move HEAD
+        # under a commit=none writer.
+        if batch[0].kind in ("verify", "writer") or shared_database:
             batch = batch[:1]
         plan = Plan(step=f"{batch[0].kind} — " + ", ".join(
             f"WS-{n.ws} round {n.rnd}" for n in batch))
@@ -1295,7 +1301,7 @@ class Router:
                 pending.append(self.writer(ws, rnd))
         if pending:
             plan = Plan(step=f"docs-fix writer — gate {k}")
-            plan.spawns = pending
+            plan.spawns = pending[:1]  # one at a time, as in stream_plan
             return plan
         return self.gate_run(k + 1) if done else None
 

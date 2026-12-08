@@ -1055,6 +1055,13 @@ class Router:
         ])
         return Spawn("teamlead:writer", prompt, out)
 
+    def add_writer(self, plan: Plan, ws: int, rnd: int) -> None:
+        spawn = self.writer(ws, rnd)
+        plan.spawns.append(spawn)
+        if spawn.expect.exists():
+            # A report from an earlier brief: wait for the new writer's rewrite.
+            plan.rewritten[str(spawn.expect)] = spawn.expect.stat().st_mtime_ns
+
     # --- one dispatch --------------------------------------------------------
 
     def stream_plan(self) -> Plan | None:
@@ -1094,7 +1101,7 @@ class Router:
             elif n.kind == "triage-redo":
                 plan.spawns.append(self.triage_prompt(n.ws, n.rnd, True))
             elif n.kind == "writer":
-                plan.spawns.append(self.writer(n.ws, n.rnd))
+                self.add_writer(plan, n.ws, n.rnd)
         if any(s.kind == "security-review" for s in plan.spawns):
             plan.notes.append("security-review may not be a registered agent type: "
                               "use general-purpose with the same model and prompt "
@@ -1286,7 +1293,7 @@ class Router:
     def gate_docs(self, k: int, rec: dict[str, object]) -> Plan | None:
         """The writer a gate triage asked for; the next gate once it has run."""
         started = as_int(rec.get("started_ns"))
-        pending: list[Spawn] = []
+        pending: tuple[int, int] | None = None
         done = False
         for ws in self.r.roster:
             rnd = self.r.round_of(ws)
@@ -1297,11 +1304,11 @@ class Router:
             if out.exists() and out.stat().st_mtime_ns >= brief.stat().st_mtime_ns:
                 self.check_docs_fix(out, brief)
                 done = True
-            else:
-                pending.append(self.writer(ws, rnd))
+            elif pending is None:  # one writer at a time, as in stream_plan
+                pending = (ws, rnd)
         if pending:
             plan = Plan(step=f"docs-fix writer — gate {k}")
-            plan.spawns = pending[:1]  # one at a time, as in stream_plan
+            self.add_writer(plan, *pending)
             return plan
         return self.gate_run(k + 1) if done else None
 

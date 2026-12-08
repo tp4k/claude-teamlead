@@ -1479,6 +1479,10 @@ def case_docs_fix_commit_none(tmp: Path) -> None:
     check("a gate rewrites an accepted commit=none round's brief → a new writer, "
           "not a halt", r.code == 0 and r.kinds() == ["teamlead:writer"],
           r.detail())
+    r = w5.step(timeout=1)
+    check("…and the old report does not satisfy the wait: no duplicate writer",
+          r.code == 3 and "docs-fix-ws1-r1.md" in r.out and not r.kinds(),
+          r.detail())
 
 
 def case_docs_writers_run_one_at_a_time(tmp: Path) -> None:
@@ -1504,6 +1508,35 @@ def case_docs_writers_run_one_at_a_time(tmp: Path) -> None:
     check("…whose commit=none is accepted → the Codex gate",
           r.code == 0 and any("review_package.py" in c for c in r.commands())
           and "halt:" not in r.out, r.detail())
+
+
+def case_gate_docs_writers_run_one_at_a_time(tmp: Path) -> None:
+    w = World(tmp, streams=2)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK", "docs_only=yes")
+    for ws in (1, 2):
+        w.put(f"briefs/docs-ws{ws}-r1.md", f"# Docs fix WS-{ws}\n")
+    r = w.step()
+    heads = json.loads(w.read("next-state.json")).get("docsFixHeads", {})
+    check("two gate docs briefs → one writer, and only its HEAD is recorded",
+          r.kinds() == ["teamlead:writer"]
+          and "WS-1." in r.prompts("teamlead:writer")[0]
+          and list(heads) == [k for k in heads if k.startswith("docs-ws1-")]
+          and len(heads) == 1, r.detail())
+    fix = w.commit("docs-fix: WS-1 gate rows", "README.md")
+    w.put("docs-fix-ws1-r1.md", f"DOCS_FIXED rows=1 commit={fix}\n")
+    r = w.step()
+    check("…then WS-2's writer at the new HEAD", r.kinds() == ["teamlead:writer"]
+          and "WS-2." in r.prompts("teamlead:writer")[0], r.detail())
+    w.put("docs-fix-ws2-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w.step()
+    gates = json.loads(w.read("next-state.json")).get("gates", {})
+    check("…whose commit=none is accepted → gate 2",
+          r.code == 0 and "halt:" not in r.out and "2" in gates
+          and gates["2"].get("head") == fix, r.detail())
 
 
 def case_gate_docs_fix_commit_none_reruns_the_gate(tmp: Path) -> None:
@@ -2346,6 +2379,7 @@ CASES = [
     case_gate_triage_unreadable_or_stop_halts,
     case_gate_docs_fix_reruns_the_gate,
     case_gate_docs_fix_commit_none_reruns_the_gate,
+    case_gate_docs_writers_run_one_at_a_time,
     case_gate_decision_with_docs_brief_runs_the_writer,
     case_gate_docs_brief_must_postdate_the_gate,
     case_gate_is_fresh_only_at_a_new_head,

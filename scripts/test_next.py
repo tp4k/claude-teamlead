@@ -1412,6 +1412,166 @@ def case_docs_only_routes_to_writer(tmp: Path) -> None:
           r.code == 1 and "halt:" in r.out and not r.commands(), r.detail())
 
 
+
+def docs_round(w: "World") -> None:
+    w.pin_base()
+    w.finished_round(1, 1, "NEEDS_REWORK")
+    (w.run / "briefs" / "impl-ws1-r2.md").unlink()
+    w.put("triage-r1.md", "# Triage\n\nVERDICT: NEEDS_REWORK docs_only=yes\n")
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix — `$RUN/pr-body.md:3` only\n")
+
+
+def case_docs_fix_commit_none(tmp: Path) -> None:
+    w = World(tmp / "ok")
+    docs_round(w)
+    r = w.step()
+    check("a docs round → the writer, told commit=none fits run-dir targets",
+          r.kinds() == ["teamlead:writer"]
+          and "commit=none" in r.prompts("teamlead:writer")[0], r.detail())
+    w.put("pr-body.md", "fixed summary\n")
+    w.put("docs-fix-ws1-r1.md", "Repository untouched.\n\n"
+          "DOCS_FIXED rows=1 commit=none\n")
+    r = w.step()
+    check("commit=none at the dispatch HEAD with a clean tree → the Codex gate",
+          r.code == 0 and any("review_package.py" in c for c in r.commands())
+          and "halt:" not in r.out, r.detail())
+    w.commit("coordinator-fix: later work", "app.py")
+    w.codex_review(1)
+    r = w.step()
+    check("…and stays accepted after a later commit moves HEAD",
+          r.code == 0 and "halt:" not in r.out, r.detail())
+
+    w2 = World(tmp / "moved")
+    docs_round(w2)
+    w2.step()
+    w2.commit("tweak code", "app.py")
+    w2.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w2.step()
+    check("commit=none after HEAD moved since the dispatch → halt",
+          r.code == 1 and "HEAD moved" in r.out and not r.commands(), r.detail())
+
+    w3 = World(tmp / "dirty")
+    docs_round(w3)
+    w3.step()
+    (w3.repo / "app.py").write_text("x = 1\n")
+    w3.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w3.step()
+    check("commit=none with an uncommitted repo edit → halt",
+          r.code == 1 and "uncommitted" in r.out and not r.commands(), r.detail())
+
+    w4 = World(tmp / "undispatched")
+    docs_round(w4)
+    w4.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w4.step()
+    check("commit=none for a writer next.py never dispatched → halt",
+          r.code == 1 and "did not dispatch" in r.out, r.detail())
+
+    w5 = World(tmp / "rewritten")
+    docs_round(w5)
+    w5.step()
+    w5.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    w5.step()
+    w5.codex_review(1)
+    w5.step()
+    w5.gate_triage(1, "NEEDS_REWORK", "docs_only=yes")
+    w5.put("briefs/docs-ws1-r1.md", "# Docs fix — gate row, `$RUN/pr-body.md`\n")
+    r = w5.step()
+    check("a gate rewrites an accepted commit=none round's brief → a new writer, "
+          "not a halt", r.code == 0 and r.kinds() == ["teamlead:writer"],
+          r.detail())
+    r = w5.step(timeout=1)
+    check("…and the old report does not satisfy the wait: no duplicate writer",
+          r.code == 3 and "docs-fix-ws1-r1.md" in r.out and not r.kinds(),
+          r.detail())
+
+
+def case_docs_writers_run_one_at_a_time(tmp: Path) -> None:
+    w = World(tmp, streams=2)
+    w.pin_base()
+    for ws in (1, 2):
+        w.finished_round(ws, 1, "NEEDS_REWORK")
+        (w.run / "briefs" / f"impl-ws{ws}-r2.md").unlink()
+        w.put(f"briefs/docs-ws{ws}-r1.md", f"# Docs fix WS-{ws}\n")
+    r = w.step()
+    check("two docs rounds → one writer at a time, so a sibling's docs-fix: commit "
+          "cannot move HEAD under a commit=none writer",
+          r.code == 0 and r.kinds() == ["teamlead:writer"]
+          and "WS-1." in r.prompts("teamlead:writer")[0], r.detail())
+    fix = w.commit("docs-fix: WS-1 rows", "README.md")
+    w.put("docs-fix-ws1-r1.md", f"DOCS_FIXED rows=1 commit={fix}\n")
+    r = w.step()
+    check("…then the second writer, dispatched at the new HEAD",
+          r.kinds() == ["teamlead:writer"]
+          and "WS-2." in r.prompts("teamlead:writer")[0], r.detail())
+    w.put("docs-fix-ws2-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w.step()
+    check("…whose commit=none is accepted → the Codex gate",
+          r.code == 0 and any("review_package.py" in c for c in r.commands())
+          and "halt:" not in r.out, r.detail())
+
+
+def case_gate_docs_writers_run_one_at_a_time(tmp: Path) -> None:
+    w = World(tmp, streams=2)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK", "docs_only=yes")
+    for ws in (1, 2):
+        w.put(f"briefs/docs-ws{ws}-r1.md", f"# Docs fix WS-{ws}\n")
+    r = w.step()
+    heads = json.loads(w.read("next-state.json")).get("docsFixHeads", {})
+    check("two gate docs briefs → one writer, and only its HEAD is recorded",
+          r.kinds() == ["teamlead:writer"]
+          and "WS-1." in r.prompts("teamlead:writer")[0]
+          and list(heads) == [k for k in heads if k.startswith("docs-ws1-")]
+          and len(heads) == 1, r.detail())
+    fix = w.commit("docs-fix: WS-1 gate rows", "README.md")
+    w.put("docs-fix-ws1-r1.md", f"DOCS_FIXED rows=1 commit={fix}\n")
+    r = w.step()
+    check("…then WS-2's writer at the new HEAD", r.kinds() == ["teamlead:writer"]
+          and "WS-2." in r.prompts("teamlead:writer")[0], r.detail())
+    w.put("docs-fix-ws2-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w.step()
+    gates = json.loads(w.read("next-state.json")).get("gates", {})
+    check("…whose commit=none is accepted → gate 2",
+          r.code == 0 and "halt:" not in r.out and "2" in gates
+          and gates["2"].get("head") == fix, r.detail())
+
+
+def case_gate_docs_fix_commit_none_reruns_the_gate(tmp: Path) -> None:
+    w = World(tmp)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK", "docs_only=yes")
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix — `$RUN/pr-body.md` only\n")
+    r = w.step()
+    check("a gate docs brief → the writer", r.kinds() == ["teamlead:writer"],
+          r.detail())
+    head = w.head()
+    w.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w.step()
+    gates = json.loads(w.read("next-state.json")).get("gates", {})
+    check("a gate commit=none fix → a fresh gate 2 at the same HEAD, no close",
+          r.code == 0 and any("review_package.py" in c for c in r.commands())
+          and "final-report.md" not in r.out and "2" in gates
+          and gates["2"].get("head") == head, r.detail())
+
+    w.codex_review(2)
+    w.step()
+    w.gate_triage(2, "NEEDS_REWORK", "docs_only=yes")
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix — `$RUN/pr-body.md` again\n")
+    r = w.step()
+    check("gate 2 rewrites the brief → a new writer", r.kinds() == ["teamlead:writer"],
+          r.detail())
+    r = w.step("--retry-gate")
+    check("a retry is refused while that writer is out", r.code == 1, r.detail())
+    r = w.step(timeout=1)
+    check("the refused retry keeps the wait on the rewrite: no duplicate writer",
+          r.code == 3 and "RETRY:" in r.out and not r.kinds(), r.detail())
+
 # ------------------------------------------------------------------ the gate
 
 def case_approved_routes_to_codex_gate(tmp: Path) -> None:
@@ -2223,12 +2383,16 @@ CASES = [
     case_halts_only_where_the_user_is_needed,
     case_needs_decision_logged,
     case_docs_only_routes_to_writer,
+    case_docs_fix_commit_none,
+    case_docs_writers_run_one_at_a_time,
     case_approved_routes_to_codex_gate,
     case_gate_loops_until_clean,
     case_gate_triage_is_stale_after_new_commits,
     case_gate_rework_shares_cap,
     case_gate_triage_unreadable_or_stop_halts,
     case_gate_docs_fix_reruns_the_gate,
+    case_gate_docs_fix_commit_none_reruns_the_gate,
+    case_gate_docs_writers_run_one_at_a_time,
     case_gate_decision_with_docs_brief_runs_the_writer,
     case_gate_docs_brief_must_postdate_the_gate,
     case_gate_is_fresh_only_at_a_new_head,

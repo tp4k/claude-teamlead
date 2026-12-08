@@ -222,7 +222,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
       APPROVED or APPROVED_WITH_NOTES → stream settled
       NEEDS_REWORK → it wrote briefs/impl-ws<N>-r<M+1>.md; next.py spawns a fresh implementer.
         With docs_only=yes it wrote briefs/docs-ws<N>-r<M>.md instead (claim and code evidence per row):
-        teamlead:writer fixes it in one `docs-fix:` commit and no re-review follows.
+        teamlead:writer fixes it in one `docs-fix:` commit (`commit=none` for run-dir-only rows); no re-review follows.
       NEEDS_DECISION → each row carries `recommended:`; next.py appends the taken choice to
         decisions-log.md, then routes it as a docs-only rework if a docs brief exists, else as APPROVED_WITH_NOTES.
       STOP → it hit reworkCap or found a plan/spec defect. Relay its findings history to the user.

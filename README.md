@@ -62,7 +62,7 @@ flowchart TD
       SEC["9 · security review"]
       PERF["9 · performance review"]
       TRIAGE["10 · triage — opus agent<br/>worst verdict wins, one row per defect"]
-      DOCS["teamlead:writer · docs-fix: commit<br/>docs-only rows, no re-review"]
+      DOCS["teamlead:writer · docs-fix: commit or commit=none<br/>docs-only rows, no re-review"]
       GATE["10a · Codex final gate<br/>the whole diff, Opus fallback if Codex cannot run<br/>triaged into triage-gate-rK.md"]
     end
 
@@ -129,7 +129,7 @@ Five workflow rules explain the diagram:
 - **Gate the whole diff.** After triage approves every stream, Codex reviews the whole diff inside the run (the Opus `teamlead:code-reviewer` stands in when Codex cannot run). Triage folds its findings into rework rounds, and the gate loops until clean. Only rows you pick that are out of scope get a post-run follow-up.
 - **Bound rework.** Verifier failures, surviving mutants, NEEDS_REWORK findings and gate findings return to a fresh implementer. All count toward `reworkCap`, default 3: it allows rework rounds 2–4, and a NEEDS_REWORK after round 4 halts for you. Persistent failure at the cap requires examining the plan or spec.
 
-Triage verdicts are APPROVED, APPROVED_WITH_NOTES, NEEDS_REWORK, NEEDS_DECISION and STOP. A docs-only NEEDS_REWORK goes to a writer that commits `docs-fix:`, with no re-review. A NEEDS_DECISION takes its recommended choice, which is logged to `$RUN/decisions-log.md` and shown in the final report. Edits the coordinator makes at your request are committed as `coordinator-fix:`; `next.py` verifies them and the Codex gate sees them.
+Triage verdicts are APPROVED, APPROVED_WITH_NOTES, NEEDS_REWORK, NEEDS_DECISION and STOP. A docs-only NEEDS_REWORK goes to a writer that commits `docs-fix:` (or, when every target is a run-directory file, commits nothing and reports `commit=none`), with no re-review. A NEEDS_DECISION takes its recommended choice, which is logged to `$RUN/decisions-log.md` and shown in the final report. Edits the coordinator makes at your request are committed as `coordinator-fix:`; `next.py` verifies them and the Codex gate sees them.
 
 ### `/teamlead:cycle` — the same run, plus the tree it runs in
 

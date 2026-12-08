@@ -25,6 +25,8 @@ and the head each Codex gate saw):
     so no verifier runs beside a writer. Verifiers are the exception: they move
     HEAD (the RED run) and patch files (the mutation gate) in the one shared
     repo, so they are serialised, lowest workstream first, one per call.
+    Docs writers are too, so a sibling's `docs-fix:` commit never moves HEAD
+    under a `commit=none` writer.
   * The commits a report lists are looked up before a verifier is paid for:
     they must exist, descend from the base and be on HEAD's history.
   * The verifier's prompt carries the RED run (`red_freeze.py --run`, this
@@ -36,8 +38,9 @@ and the head each Codex gate saw):
   * Reviewer spawns come from review_briefs.py. Triage verdicts route:
     the `recommended:` rows of NEEDS_DECISION and NEEDS_REWORK are logged to
     decisions-log.md, NEEDS_DECISION goes on, a docs brief goes to a writer (its
-    commit must say `docs-fix:`) and then to a fresh Codex gate, STOP and an
-    unreadable verdict halt.
+    commit must say `docs-fix:`; `commit=none`, for run-dir-only targets, needs
+    HEAD unchanged since the dispatch and a clean tree) and then to a fresh
+    Codex gate, STOP and an unreadable verdict halt.
   * A `cwd:` line in a brief's `## Verification commands` is carried into the
     RED and mutation commands as `(cd <dir> && <cmd>)`; a bad one halts.
   * `reworkCap` counts reworks, ordinary and gate-driven alike (see
@@ -114,7 +117,7 @@ COMMITS = re.compile(r"^##\s+Commits\s*$(.*?)(?=^##\s|^```|\Z)", re.M | re.S)
 HEX = re.compile(r"\b[0-9a-f]{7,40}\b")
 TOUCHED = re.compile(r"touched by these commits:\s*[*`]*\s*(yes|no|unclear)", re.I)
 MUTATION = re.compile(r"^MUTATION:\s*(PASS|FAIL)\b", re.M)
-DOCS_FIXED = re.compile(r"DOCS_FIXED\s+rows=\d+\s+commit=([0-9a-fA-F]{7,40})")
+DOCS_FIXED = re.compile(r"DOCS_FIXED\s+rows=\d+\s+commit=([0-9a-fA-F]{7,40}|none)\b")
 TERMINAL = re.compile(r"^\S+\s+(done|failed):\s*(.*?)\s*$")
 RECOMMENDED = re.compile(r"recommended:\s*(.+)")
 SNAPSHOT_HEAD = run_state.SNAPSHOT_HEAD
@@ -550,10 +553,22 @@ class Router:
                 out.append(sha)
         return out
 
-    def check_docs_fix(self, out: Path) -> None:
+    def docs_key(self, brief: Path) -> str:
+        """One docs round: a brief rewritten for a later gate is a new round."""
+        return f"{brief.name}@{brief.stat().st_mtime_ns}"
+
+    def docs_heads(self) -> dict[str, object]:
+        heads = as_dict(self.state.get("docsFixHeads"))
+        self.state["docsFixHeads"] = heads
+        return heads
+
+    def check_docs_fix(self, out: Path, brief: Path) -> None:
         found = DOCS_FIXED.findall(out.read_text(errors="replace"))
         if not found:
-            raise Halt(f"{out.name} has no `DOCS_FIXED rows=<n> commit=<sha>` line")
+            raise Halt(f"{out.name} has no `DOCS_FIXED rows=<n> commit=<sha|none>` "
+                       "line")
+        if found[-1] == "none":
+            return self.check_docs_none(out, brief)
         sha = self.resolve(found[-1])
         if not sha:
             raise Halt(f"{out.name} names commit {found[-1]}, which git lacks")
@@ -567,6 +582,31 @@ class Router:
             raise Halt(f"{out.name}: commit {sha[:9]} has the subject {subject!r}; "
                        "a docs-only writer's subject starts with `docs-fix:`, so "
                        "this one changed something it was not allowed to")
+
+    def check_docs_none(self, out: Path, brief: Path) -> None:
+        """`commit=none` (every target is a run-dir file): the repo is untouched.
+
+        HEAD must still be the HEAD the writer was dispatched at and the tree
+        clean. Once accepted the round stays accepted, since later rework moves
+        HEAD and this check runs on every call.
+        """
+        heads = self.docs_heads()
+        key = self.docs_key(brief)
+        start = str(heads.get(key) or "")
+        if start == "accepted":
+            return
+        if not start:
+            raise Halt(f"{out.name} says commit=none, but next.py did not dispatch "
+                       "its writer, so there is no HEAD to hold it to")
+        if self.head() != start:
+            raise Halt(f"{out.name} says commit=none, but HEAD moved from "
+                       f"{start[:9]} to {self.head()[:9]} since its writer was "
+                       "dispatched: a repo edit needs a `docs-fix:` commit and its "
+                       "sha")
+        if self.git("status", "--porcelain")[1]:
+            raise Halt(f"{out.name} says commit=none, but the worktree has "
+                       "uncommitted changes: a repo edit needs a `docs-fix:` commit")
+        heads[key] = "accepted"
 
     # --- one stream ----------------------------------------------------------
 
@@ -632,9 +672,11 @@ class Router:
             return None
         if docs.exists():
             out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
-            if not out.exists():
+            # A report older than its brief answered an earlier version of it.
+            if (not out.exists()
+                    or out.stat().st_mtime_ns < docs.stat().st_mtime_ns):
                 return Need("writer", ws, rnd)
-            self.check_docs_fix(out)
+            self.check_docs_fix(out, docs)
             return None
         if cap_reached(rnd, r.cap):
             raise Halt(self.cap_msg(rnd))
@@ -996,17 +1038,29 @@ class Router:
     def writer(self, ws: int, rnd: int) -> Spawn:
         brief = self.run / "briefs" / f"docs-ws{ws}-r{rnd}.md"
         out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
+        # The first dispatch's HEAD is what a later `commit=none` is held to.
+        self.docs_heads().setdefault(self.docs_key(brief), self.head())
         prompt = "\n".join([
             self.head_line(),
             f"Workstream: WS-{ws}. Round: {rnd}. Your brief: {brief} — read it in "
             "full first.",
-            "Make only the documentation changes it lists. Commit them in ONE "
-            "commit whose subject starts with `docs-fix:`, staging only your "
-            "files by path (never git add -A).",
-            f"Output: write {out} ending with `DOCS_FIXED rows=<n> commit=<sha>`; "
-            "return that line + the file line.",
+            "Make only the documentation changes it lists. Commit repository "
+            "files in ONE commit whose subject starts with `docs-fix:`, staging "
+            "only your files by path (never git add -A). When every target is a "
+            "run-directory file ($RUN/...), commit nothing and leave the worktree "
+            "untouched.",
+            f"Output: write {out} ending with `DOCS_FIXED rows=<n> commit=<sha>` "
+            "(`commit=none` when nothing was committed); return that line + the "
+            "file line.",
         ])
         return Spawn("teamlead:writer", prompt, out)
+
+    def add_writer(self, plan: Plan, ws: int, rnd: int) -> None:
+        spawn = self.writer(ws, rnd)
+        plan.spawns.append(spawn)
+        if spawn.expect.exists():
+            # A report from an earlier brief: wait for the new writer's rewrite.
+            plan.rewritten[str(spawn.expect)] = spawn.expect.stat().st_mtime_ns
 
     # --- one dispatch --------------------------------------------------------
 
@@ -1025,7 +1079,9 @@ class Router:
             "verification resource: shared-database" in
             self.r.brief(n.ws, n.rnd).read_text()
             for n in batch)
-        if batch[0].kind == "verify" or shared_database:
+        # One writer at a time: a sibling's docs-fix: commit would move HEAD
+        # under a commit=none writer.
+        if batch[0].kind in ("verify", "writer") or shared_database:
             batch = batch[:1]
         plan = Plan(step=f"{batch[0].kind} — " + ", ".join(
             f"WS-{n.ws} round {n.rnd}" for n in batch))
@@ -1045,7 +1101,7 @@ class Router:
             elif n.kind == "triage-redo":
                 plan.spawns.append(self.triage_prompt(n.ws, n.rnd, True))
             elif n.kind == "writer":
-                plan.spawns.append(self.writer(n.ws, n.rnd))
+                self.add_writer(plan, n.ws, n.rnd)
         if any(s.kind == "security-review" for s in plan.spawns):
             plan.notes.append("security-review may not be a registered agent type: "
                               "use general-purpose with the same model and prompt "
@@ -1173,13 +1229,17 @@ class Router:
                         and output.stat().st_mtime_ns >= brief.stat().st_mtime_ns):
                     continue
             # A dispatched writer may still be working even without a report.
-            expects = as_dict(self.state.get("dispatch")).get("expects", [])
+            sent = as_dict(self.state.get("dispatch"))
+            expects = sent.get("expects", [])
             # A dispatch from before the ws<N>- report name used the tag spelling.
             if str(output) in expects or str(legacy) in expects:
+                # Keep the rewrite baselines, or the next call accepts the old report.
                 return Plan(
                     halt=f"Cannot retry gate while {output.name} is pending; "
                          "wait for the dispatched writer first", code=1,
-                    expects=[Path(str(path)) for path in expects])
+                    expects=[Path(str(path)) for path in expects],
+                    rewritten={k: as_int(v) for k, v in
+                               as_dict(sent.get("rewritten")).items()})
             pending.append(brief)
         if pending:
             archive = self.run / "archive" / f"gate-r{g}-retry-{time.time_ns()}"
@@ -1237,7 +1297,7 @@ class Router:
     def gate_docs(self, k: int, rec: dict[str, object]) -> Plan | None:
         """The writer a gate triage asked for; the next gate once it has run."""
         started = as_int(rec.get("started_ns"))
-        pending: list[Spawn] = []
+        pending: tuple[int, int] | None = None
         done = False
         for ws in self.r.roster:
             rnd = self.r.round_of(ws)
@@ -1246,13 +1306,13 @@ class Router:
                 continue
             out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
             if out.exists() and out.stat().st_mtime_ns >= brief.stat().st_mtime_ns:
-                self.check_docs_fix(out)
+                self.check_docs_fix(out, brief)
                 done = True
-            else:
-                pending.append(self.writer(ws, rnd))
+            elif pending is None:  # one writer at a time, as in stream_plan
+                pending = (ws, rnd)
         if pending:
             plan = Plan(step=f"docs-fix writer — gate {k}")
-            plan.spawns = pending
+            self.add_writer(plan, *pending)
             return plan
         return self.gate_run(k + 1) if done else None
 

@@ -1412,6 +1412,81 @@ def case_docs_only_routes_to_writer(tmp: Path) -> None:
           r.code == 1 and "halt:" in r.out and not r.commands(), r.detail())
 
 
+
+def docs_round(w: "World") -> None:
+    w.pin_base()
+    w.finished_round(1, 1, "NEEDS_REWORK")
+    (w.run / "briefs" / "impl-ws1-r2.md").unlink()
+    w.put("triage-r1.md", "# Triage\n\nVERDICT: NEEDS_REWORK docs_only=yes\n")
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix — `$RUN/pr-body.md:3` only\n")
+
+
+def case_docs_fix_commit_none(tmp: Path) -> None:
+    w = World(tmp / "ok")
+    docs_round(w)
+    r = w.step()
+    check("a docs round → the writer, told commit=none fits run-dir targets",
+          r.kinds() == ["teamlead:writer"]
+          and "commit=none" in r.prompts("teamlead:writer")[0], r.detail())
+    w.put("pr-body.md", "fixed summary\n")
+    w.put("docs-fix-ws1-r1.md", "Repository untouched.\n\n"
+          "DOCS_FIXED rows=1 commit=none\n")
+    r = w.step()
+    check("commit=none at the dispatch HEAD with a clean tree → the Codex gate",
+          r.code == 0 and any("review_package.py" in c for c in r.commands())
+          and "halt:" not in r.out, r.detail())
+    w.commit("coordinator-fix: later work", "app.py")
+    w.codex_review(1)
+    r = w.step()
+    check("…and stays accepted after a later commit moves HEAD",
+          r.code == 0 and "halt:" not in r.out, r.detail())
+
+    w2 = World(tmp / "moved")
+    docs_round(w2)
+    w2.step()
+    w2.commit("tweak code", "app.py")
+    w2.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w2.step()
+    check("commit=none after HEAD moved since the dispatch → halt",
+          r.code == 1 and "HEAD moved" in r.out and not r.commands(), r.detail())
+
+    w3 = World(tmp / "dirty")
+    docs_round(w3)
+    w3.step()
+    (w3.repo / "app.py").write_text("x = 1\n")
+    w3.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w3.step()
+    check("commit=none with an uncommitted repo edit → halt",
+          r.code == 1 and "uncommitted" in r.out and not r.commands(), r.detail())
+
+    w4 = World(tmp / "undispatched")
+    docs_round(w4)
+    w4.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w4.step()
+    check("commit=none for a writer next.py never dispatched → halt",
+          r.code == 1 and "did not dispatch" in r.out, r.detail())
+
+
+def case_gate_docs_fix_commit_none_reruns_the_gate(tmp: Path) -> None:
+    w = World(tmp)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK", "docs_only=yes")
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix — `$RUN/pr-body.md` only\n")
+    r = w.step()
+    check("a gate docs brief → the writer", r.kinds() == ["teamlead:writer"],
+          r.detail())
+    head = w.head()
+    w.put("docs-fix-ws1-r1.md", "DOCS_FIXED rows=1 commit=none\n")
+    r = w.step()
+    gates = json.loads(w.read("next-state.json")).get("gates", {})
+    check("a gate commit=none fix → a fresh gate 2 at the same HEAD, no close",
+          r.code == 0 and any("review_package.py" in c for c in r.commands())
+          and "final-report.md" not in r.out and "2" in gates
+          and gates["2"].get("head") == head, r.detail())
+
 # ------------------------------------------------------------------ the gate
 
 def case_approved_routes_to_codex_gate(tmp: Path) -> None:
@@ -2223,12 +2298,14 @@ CASES = [
     case_halts_only_where_the_user_is_needed,
     case_needs_decision_logged,
     case_docs_only_routes_to_writer,
+    case_docs_fix_commit_none,
     case_approved_routes_to_codex_gate,
     case_gate_loops_until_clean,
     case_gate_triage_is_stale_after_new_commits,
     case_gate_rework_shares_cap,
     case_gate_triage_unreadable_or_stop_halts,
     case_gate_docs_fix_reruns_the_gate,
+    case_gate_docs_fix_commit_none_reruns_the_gate,
     case_gate_decision_with_docs_brief_runs_the_writer,
     case_gate_docs_brief_must_postdate_the_gate,
     case_gate_is_fresh_only_at_a_new_head,

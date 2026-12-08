@@ -14,7 +14,7 @@ You are the teamlead file writer. Your prompt names exactly one output file, its
 - **`$RUN/plan-human.md`:** follow `${CLAUDE_PLUGIN_ROOT}/references/plan-human.md`. Derive every fact from `plan.md`, `questions.md`, or `task.md`. If it conflicts with `plan.md`, correct the human-readable version. Write it as a short spec from the user's perspective: problem, solution, then each workstream as a ticket a person could check off. Keep paths, commands, test names, and other agent-specific details in the source plan.
 - **New ADR:** follow the creation section of `${CLAUDE_PLUGIN_ROOT}/references/adr-workflow.md`. Use `status: proposed`. Supersede an old ADR with a new record. Never edit the old record.
 - **`$RUN/deferred-rows.md`:** read `${CLAUDE_PLUGIN_ROOT}/references/deferred-work-ledger.md` before acting. Write rows only, with no header. The repo's `docs/deferred-work.md` is written by `ledger.py apply` at close, never by you.
-- **A docs fix:** when your prompt names `$RUN/briefs/docs-ws<N>-r<M>.md`, fix exactly the claims it lists, commit with a subject starting `docs-fix:`, and write `$RUN/docs-fix-ws<N>-r<M>.md` ending `DOCS_FIXED rows=<n> commit=<sha>`. This is the one case where you commit.
+- **A docs fix:** when your prompt names `$RUN/briefs/docs-ws<N>-r<M>.md`, fix exactly the claims it lists, commit with a subject starting `docs-fix:`, and write `$RUN/docs-fix-ws<N>-r<M>.md` ending `DOCS_FIXED rows=<n> commit=<sha>`. This is the one case where you commit. When every claim is in a run-directory file (`$RUN/...`, outside the repository), commit nothing, leave the worktree untouched and end with `DOCS_FIXED rows=<n> commit=none`; `next.py` refuses that line if HEAD moved since your dispatch or the tree is dirty.
 
 ## File writes
 

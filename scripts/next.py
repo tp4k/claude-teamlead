@@ -36,8 +36,9 @@ and the head each Codex gate saw):
   * Reviewer spawns come from review_briefs.py. Triage verdicts route:
     the `recommended:` rows of NEEDS_DECISION and NEEDS_REWORK are logged to
     decisions-log.md, NEEDS_DECISION goes on, a docs brief goes to a writer (its
-    commit must say `docs-fix:`) and then to a fresh Codex gate, STOP and an
-    unreadable verdict halt.
+    commit must say `docs-fix:`; `commit=none`, for run-dir-only targets, needs
+    HEAD unchanged since the dispatch and a clean tree) and then to a fresh
+    Codex gate, STOP and an unreadable verdict halt.
   * A `cwd:` line in a brief's `## Verification commands` is carried into the
     RED and mutation commands as `(cd <dir> && <cmd>)`; a bad one halts.
   * `reworkCap` counts reworks, ordinary and gate-driven alike (see
@@ -114,7 +115,7 @@ COMMITS = re.compile(r"^##\s+Commits\s*$(.*?)(?=^##\s|^```|\Z)", re.M | re.S)
 HEX = re.compile(r"\b[0-9a-f]{7,40}\b")
 TOUCHED = re.compile(r"touched by these commits:\s*[*`]*\s*(yes|no|unclear)", re.I)
 MUTATION = re.compile(r"^MUTATION:\s*(PASS|FAIL)\b", re.M)
-DOCS_FIXED = re.compile(r"DOCS_FIXED\s+rows=\d+\s+commit=([0-9a-fA-F]{7,40})")
+DOCS_FIXED = re.compile(r"DOCS_FIXED\s+rows=\d+\s+commit=([0-9a-fA-F]{7,40}|none)\b")
 TERMINAL = re.compile(r"^\S+\s+(done|failed):\s*(.*?)\s*$")
 RECOMMENDED = re.compile(r"recommended:\s*(.+)")
 SNAPSHOT_HEAD = run_state.SNAPSHOT_HEAD
@@ -550,10 +551,22 @@ class Router:
                 out.append(sha)
         return out
 
-    def check_docs_fix(self, out: Path) -> None:
+    def docs_key(self, brief: Path) -> str:
+        """One docs round: a brief rewritten for a later gate is a new round."""
+        return f"{brief.name}@{brief.stat().st_mtime_ns}"
+
+    def docs_heads(self) -> dict[str, object]:
+        heads = as_dict(self.state.get("docsFixHeads"))
+        self.state["docsFixHeads"] = heads
+        return heads
+
+    def check_docs_fix(self, out: Path, brief: Path) -> None:
         found = DOCS_FIXED.findall(out.read_text(errors="replace"))
         if not found:
-            raise Halt(f"{out.name} has no `DOCS_FIXED rows=<n> commit=<sha>` line")
+            raise Halt(f"{out.name} has no `DOCS_FIXED rows=<n> commit=<sha|none>` "
+                       "line")
+        if found[-1] == "none":
+            return self.check_docs_none(out, brief)
         sha = self.resolve(found[-1])
         if not sha:
             raise Halt(f"{out.name} names commit {found[-1]}, which git lacks")
@@ -567,6 +580,31 @@ class Router:
             raise Halt(f"{out.name}: commit {sha[:9]} has the subject {subject!r}; "
                        "a docs-only writer's subject starts with `docs-fix:`, so "
                        "this one changed something it was not allowed to")
+
+    def check_docs_none(self, out: Path, brief: Path) -> None:
+        """`commit=none` (every target is a run-dir file): the repo is untouched.
+
+        HEAD must still be the HEAD the writer was dispatched at and the tree
+        clean. Once accepted the round stays accepted, since later rework moves
+        HEAD and this check runs on every call.
+        """
+        heads = self.docs_heads()
+        key = self.docs_key(brief)
+        start = heads.get(key)
+        if start == "accepted":
+            return
+        if not start:
+            raise Halt(f"{out.name} says commit=none, but next.py did not dispatch "
+                       "its writer, so there is no HEAD to hold it to")
+        if self.head() != start:
+            raise Halt(f"{out.name} says commit=none, but HEAD moved from "
+                       f"{start[:9]} to {self.head()[:9]} since its writer was "
+                       "dispatched: a repo edit needs a `docs-fix:` commit and its "
+                       "sha")
+        if self.git("status", "--porcelain")[1]:
+            raise Halt(f"{out.name} says commit=none, but the worktree has "
+                       "uncommitted changes: a repo edit needs a `docs-fix:` commit")
+        heads[key] = "accepted"
 
     # --- one stream ----------------------------------------------------------
 
@@ -634,7 +672,7 @@ class Router:
             out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
             if not out.exists():
                 return Need("writer", ws, rnd)
-            self.check_docs_fix(out)
+            self.check_docs_fix(out, docs)
             return None
         if cap_reached(rnd, r.cap):
             raise Halt(self.cap_msg(rnd))
@@ -996,15 +1034,20 @@ class Router:
     def writer(self, ws: int, rnd: int) -> Spawn:
         brief = self.run / "briefs" / f"docs-ws{ws}-r{rnd}.md"
         out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
+        # The first dispatch's HEAD is what a later `commit=none` is held to.
+        self.docs_heads().setdefault(self.docs_key(brief), self.head())
         prompt = "\n".join([
             self.head_line(),
             f"Workstream: WS-{ws}. Round: {rnd}. Your brief: {brief} — read it in "
             "full first.",
-            "Make only the documentation changes it lists. Commit them in ONE "
-            "commit whose subject starts with `docs-fix:`, staging only your "
-            "files by path (never git add -A).",
-            f"Output: write {out} ending with `DOCS_FIXED rows=<n> commit=<sha>`; "
-            "return that line + the file line.",
+            "Make only the documentation changes it lists. Commit repository "
+            "files in ONE commit whose subject starts with `docs-fix:`, staging "
+            "only your files by path (never git add -A). When every target is a "
+            "run-directory file ($RUN/...), commit nothing and leave the worktree "
+            "untouched.",
+            f"Output: write {out} ending with `DOCS_FIXED rows=<n> commit=<sha>` "
+            "(`commit=none` when nothing was committed); return that line + the "
+            "file line.",
         ])
         return Spawn("teamlead:writer", prompt, out)
 
@@ -1246,7 +1289,7 @@ class Router:
                 continue
             out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
             if out.exists() and out.stat().st_mtime_ns >= brief.stat().st_mtime_ns:
-                self.check_docs_fix(out)
+                self.check_docs_fix(out, brief)
                 done = True
             else:
                 pending.append(self.writer(ws, rnd))

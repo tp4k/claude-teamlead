@@ -63,7 +63,11 @@ original line and mutated line (both compared without surrounding whitespace;
 `mutated` is "" for delete-line), why no test can kill it, and the user's
 decision. An entry must match exactly one generic mutant among all candidates,
 sampled or not: one that matches several is `ambiguous` and one that matches
-none is `unused`, and neither waives anything. Probes are never waivable. A
+none is `unused`, and neither waives anything. A `line_text` that occurs on
+several lines of its file is `ambiguous` unless the entry carries an optional
+positive integer "line": then it matches only the mutant at that line, and is
+`unused` once that line's text no longer equals `line_text` (a stale waiver
+never moves to another line). Probes are never waivable. A
 matched mutant still runs: a survivor becomes EQUIVALENT, a kill stays KILLED.
 The report lists every entry with its status, reason and decision.
 
@@ -454,6 +458,11 @@ def load_equivalents(path: str) -> list[dict]:
             raise UsageError(f"--equivalents {path}: entry {i} needs string "
                              + "/".join(EQUIVALENT_KEYS)
                              + " (only mutated may be empty)")
+        line = item.get("line")
+        if "line" in item and (isinstance(line, bool)
+                               or not isinstance(line, int) or line < 1):
+            raise UsageError(f"--equivalents {path}: entry {i} line must be "
+                             "a positive integer")
     return data
 
 
@@ -463,20 +472,27 @@ def match_equivalents(repo: str, entries: list[dict], candidates: list[Mutant]
 
     The accepted line must be unique in its file, not only in this round's
     scope: otherwise a waiver carried to a later round could land on a twin
-    line the user never judged.
+    line the user never judged. An entry's "line" pins it to one line instead.
     """
     waived: dict[Mutant, dict] = {}
     status: list[tuple[dict, str]] = []
     for e in entries:
         path = Path(repo) / e["file"]
         text = read_text(path) if path.is_file() else ""
-        twins = sum(ln.strip() == e["line_text"].strip() for ln in text.splitlines())
-        if twins > 1:
+        lines = text.splitlines()
+        want = e["line_text"].strip()
+        at = e.get("line")
+        if at is not None and not (at <= len(lines) and lines[at - 1].strip() == want):
+            status.append((e, f"unused (line {at} no longer reads this text)"))
+            continue
+        twins = sum(ln.strip() == want for ln in lines)
+        if at is None and twins > 1:
             status.append((e, f"ambiguous ({twins} lines with this text)"))
             continue
         hits = [m for m in candidates
                 if m.file == e["file"] and m.label == e["op"]
-                and m.original.strip() == e["line_text"].strip()
+                and (at is None or m.line == at)
+                and m.original.strip() == want
                 and (m.replacement or "").strip() == e["mutated"].strip()]
         if len(hits) == 1:
             waived[hits[0]] = e

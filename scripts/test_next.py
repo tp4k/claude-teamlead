@@ -2209,6 +2209,34 @@ def case_commitless_rework_takes_the_coordinator_fix(tmp: Path) -> None:
           and not r.kinds(), r.detail())
 
 
+def case_blocked_round_without_commits_is_not_reviewed(tmp: Path) -> None:
+    blocked = ("# Implementer report — WS-1 — round 1\n\n## Commits\n\nnone\n\n"
+               "```\nstatus: blocked\nconfidence: high — x\ncommits: none\n"
+               "question: may the fence grow?\n```\n")
+
+    w = World(tmp / "current")
+    w.pin_base()
+    w.put("implementer-ws1-r1.md", blocked)
+    r = w.step()
+    check("a blocked round with no commits halts on its question, not on commits",
+          r.code == 1 and "is blocked" in r.out and "lists no commits" not in r.out
+          and not r.kinds(), r.detail())
+
+    w = World(tmp / "answered")
+    w.pin_base()
+    w.put("implementer-ws1-r1.md", blocked)
+    w.put("briefs/impl-ws1-r2.md", w.brief_text(1))
+    work = w.commit("work")
+    w.report(1, 2, [work])
+    w.put("verifier-r2.md", f"# Verifier\n\nOUTCOME: PASS\n\nhead: {w.head()}\n")
+    w.mutation(1, 2)
+    r = w.step()
+    check("an answered blocked round with no commits → the next round's reviewers "
+          "see only its commits, no halt",
+          r.code == 0 and bool(r.prompts("code-review"))
+          and work in w.read("briefs/review-r2-code.md"), r.detail())
+
+
 def case_baseline_absent_at_base_does_not_halt(tmp: Path) -> None:
     def baseline(w: World, row: str) -> Result:
         w.put("briefs/impl-ws1-r1.md", VERIFICATION + "cwd: pkg\n"
@@ -2354,6 +2382,7 @@ def case_gate_retry_preserves_started_work(tmp: Path) -> None:
 
 CASES = [
     case_commitless_rework_takes_the_coordinator_fix,
+    case_blocked_round_without_commits_is_not_reviewed,
     case_gate_retry_waits_for_a_legacy_named_dispatch,
     case_gate_retry_preserves_started_work,
     case_incomplete_gate_retry,

@@ -267,6 +267,41 @@ def case_equivalent_mutants(tmp: Path) -> None:
           code == 1 and n.get("equivalent") == 0 and "ambiguous (2 lines" in out,
           out + err)
 
+    twin_lines = (twin.root / "lib.py").read_text().splitlines()
+    rows = [i for i, ln in enumerate(twin_lines, 1) if ln == "    return n < 10"]
+    pinned = [dict(e, line=at) for at in rows for e in both]
+    code, out, err = mutate(twin, "--cmd", TEST_CMD, "--commits", commit,
+                            "--equivalents", write_equivalents(twin, pinned))
+    verdict, n = summary(out)
+    check("a \"line\" pins an entry to one of two twin lines and waives it there",
+          len(rows) == 2 and n.get("equivalent") == 4
+          and all(f"matches lib.py:{at}" in out for at in rows)
+          and not any(f"SURVIVED  lib.py:{at} " in out for at in rows), out + err)
+
+    code, out, err = mutate(twin, "--cmd", TEST_CMD, "--commits", commit,
+                            "--equivalents", write_equivalents(twin, pinned[:2]))
+    verdict, n = summary(out)
+    check("a pinned waiver leaves the unpinned twin's survivors failing",
+          code == 1 and n.get("equivalent") == 2
+          and f"SURVIVED  lib.py:{rows[1]}  op=lt->le" in out
+          and f"SURVIVED  lib.py:{rows[1]}  op=drop-return" in out
+          and f"SURVIVED  lib.py:{rows[0]} " not in out, out + err)
+
+    code, out, err = mutate(twin, "--cmd", TEST_CMD, "--commits", commit,
+                            "--equivalents", write_equivalents(
+                                twin, [dict(both[0], line=1)]))
+    verdict, n = summary(out)
+    check("a \"line\" whose text differs is unused and never moves to a twin",
+          code == 1 and n.get("equivalent") == 0
+          and "unused (line 1 no longer reads this text)" in out, out + err)
+
+    for bad in ("3", 0, True, 2.0):
+        code, out, err = mutate(twin, "--cmd", TEST_CMD, "--commits", commit,
+                                "--equivalents", write_equivalents(
+                                    twin, [dict(both[0], line=bad)]))
+        check(f"a \"line\" of {bad!r} is a usage error",
+              code == 2 and "positive integer" in out + err, out + err)
+
     # The twin predates the stream, so only one mutant is in scope: the
     # waiver still must not land on a line the user may not have judged.
     old = Repo(tmp / "old-twin")

@@ -16,8 +16,11 @@ days. Two shapes did that in real runs:
      printed something else. Refused only for this plugin's subagents: the
      user's own shell loops are not this plugin's business.
 
-The check is lexical, not a shell parser: quoted text is dropped first, so a
-loop quoted as data passes and a quoted `done` cannot hide a loop's `sleep`.
+The check is lexical, not a shell parser. Quoted data is dropped, so a loop
+quoted as data passes and a quoted `done` cannot hide a loop's `sleep`; quoted
+code (`bash -c '...'`, `"$(...)"`) is kept and inspected. Each rule looks only
+inside one loop, from its keyword to its own `done`, so a `pgrep` or `sleep`
+next to a finished loop is not a wait.
 macOS ships no `timeout`, so the bounded form offered is a counted `for` loop,
 which this hook never matches.
 """
@@ -31,8 +34,11 @@ from pathlib import Path
 ROLES = {"implementer", "verifier", "triage", "planner", "plan-validator",
          "plan-reviewer", "writer", "code-reviewer"}
 QUOTED_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+SHELL_C_RE = re.compile(r"\s-[a-zA-Z]*c\s*$")  # `bash -c`, `zsh -lc`
+SUBST_RE = re.compile(r"\$\(([^()]*)\)")
 # A keyword only in command position: at the start or after a separator.
 LOOP_RE = re.compile(r"(?:^|[;&|({\n]|\bdo|\bthen|\belse)\s*(?:until|while)\b")
+DO_DONE_RE = re.compile(r"(?:^|[;&|(){}\n])\s*(do|done)\b")
 SLEEP_RE = re.compile(r"\bsleep\b")
 PROCESS_WAIT_RE = re.compile(r"\bp(?:grep|kill)\b[^;&|\n]*\s-[a-zA-Z]*f")
 
@@ -70,13 +76,42 @@ def is_plugin_agent(event: dict) -> bool:
     return plugin == plugin_name() and role in ROLES
 
 
+def code_only(command: str) -> str:
+    """The command with quoted data dropped and quoted code kept inline.
+
+    A quoted string is data (`printf '...'`) unless a shell runs it: the
+    argument of `<shell> -c`, or a `$(...)` inside double quotes.
+    """
+    def keep(match: re.Match[str]) -> str:
+        quoted = match.group(0)
+        if SHELL_C_RE.search(command[:match.start()]):
+            return f"; {code_only(quoted[1:-1])} ;"
+        if quoted.startswith('"'):
+            inner = [code_only(sub) for sub in SUBST_RE.findall(quoted)]
+            return "".join(f"; {sub} ;" for sub in inner) or "''"
+        return "''"
+    return QUOTED_RE.sub(keep, command)
+
+
+def loop_spans(code: str) -> list[str]:
+    """Each until/while loop from its keyword to its own `done`, nesting counted."""
+    spans = []
+    for start in LOOP_RE.finditer(code):
+        depth, end = 0, len(code)
+        for word in DO_DONE_RE.finditer(code, start.end()):
+            depth += 1 if word.group(1) == "do" else -1
+            if depth == 0:
+                end = word.end()
+                break
+        spans.append(code[start.start():end])
+    return spans
+
+
 def reason_to_refuse(command: str, plugin_agent: bool) -> str | None:
-    code = QUOTED_RE.sub("''", command)
-    if not LOOP_RE.search(code):
-        return None
-    if PROCESS_WAIT_RE.search(code):
+    loops = loop_spans(code_only(command))
+    if any(PROCESS_WAIT_RE.search(loop) for loop in loops):
         return PROCESS_WAIT + BOUNDED
-    if plugin_agent and SLEEP_RE.search(code):
+    if plugin_agent and any(SLEEP_RE.search(loop) for loop in loops):
         return BOUNDED
     return None
 

@@ -22,3 +22,7 @@ Triage runs on opus because it decides whether a row is a defect, a spec call or
 ## Independence
 
 The coordinator routes on your return line without reading the reviews. Your rows become the next implementer's whole task, so each one must name an executable fix. Judge each row against the spec excerpt in `plan.md`, not against the reviewer's confidence. Use Bash for read-only inspection only, such as `git show --stat`.
+
+## Waiting for a slow job
+
+Run it with `run_in_background` and wait for the completion notice. If you must poll, use a counted loop (`for i in $(seq 60); do …; sleep 10; done`), never `until`/`while … sleep` and never `pgrep -f`: a loop that outlives you keeps the session waiting on your shell forever. Before writing your report, kill any background command of yours that is still running.

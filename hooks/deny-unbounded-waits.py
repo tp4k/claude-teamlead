@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse on Bash: refuse wait loops that can never end.
+"""PreToolUse on Bash: refuse wait loops that can outlive the agent.
 
 An agent that waits for a slow job writes `until <check>; do sleep N; done`.
 The harness moves a foreground command to the background after a few minutes
@@ -7,14 +7,17 @@ instead of killing it, so the agent writes its report and finishes while the
 loop keeps running: the session lists the agent as "waiting on 1 shell" for
 days. Two shapes did that in real runs:
 
-  1. `until ! pgrep -f mutate.py` — `pgrep -f` matches full command lines, and
-     the loop's own `zsh -c '... pgrep -f mutate.py ...'` contains the pattern,
-     so the check always succeeds. Every such loop also keeps its siblings
-     alive. This is a bug in any session, so it is refused for every caller.
+  1. `until ! pgrep -f mutate.py` — `pgrep -f` skips its own ancestors, but it
+     matches every *other* shell whose command line names the job, including
+     the next agent's identical wait loop. Two such loops keep each other
+     alive forever. Refused for every caller: a process-name wait is never
+     the right tool when the PID or the completion notice is at hand.
   2. `until grep -q MARKER file` — waits forever when the job crashed or
-     printed something else. Refused only for teamlead subagents: the user's
-     own shell loops are not this plugin's business.
+     printed something else. Refused only for this plugin's subagents: the
+     user's own shell loops are not this plugin's business.
 
+The check is lexical, not a shell parser: quoted text is dropped first, so a
+loop quoted as data passes and a quoted `done` cannot hide a loop's `sleep`.
 macOS ships no `timeout`, so the bounded form offered is a counted `for` loop,
 which this hook never matches.
 """
@@ -23,13 +26,15 @@ from __future__ import annotations
 import json
 import re
 import sys
+from pathlib import Path
 
-ROLES = ("implementer", "verifier", "triage", "planner", "plan-validator",
-         "plan-reviewer", "writer", "code-reviewer")
-LOOP_RE = re.compile(r"\b(?:until|while)\b.*?\bdo\b.*?\bdone\b", re.DOTALL)
-# `[m]utate.py` is the bracket trick that keeps pgrep from matching itself.
-SELF_MATCH_RE = re.compile(
-    r"\bp(?:grep|kill)\s+(?:-\w+\s+)*-\w*f\w*\s+['\"]?[^\[\s;|&'\"]")
+ROLES = {"implementer", "verifier", "triage", "planner", "plan-validator",
+         "plan-reviewer", "writer", "code-reviewer"}
+QUOTED_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+# A keyword only in command position: at the start or after a separator.
+LOOP_RE = re.compile(r"(?:^|[;&|({\n]|\bdo|\bthen|\belse)\s*(?:until|while)\b")
+SLEEP_RE = re.compile(r"\bsleep\b")
+PROCESS_WAIT_RE = re.compile(r"\bp(?:grep|kill)\b[^;&|\n]*\s-[a-zA-Z]*f")
 
 BOUNDED = (
     "Do not poll in an until/while loop: the harness moves it to the "
@@ -40,21 +45,38 @@ BOUNDED = (
     "(macOS has no `timeout`). To wait on a process, use its PID "
     "(`kill -0 $PID`) inside that counted loop."
 )
+PROCESS_WAIT = (
+    "`pgrep -f`/`pkill -f` in a wait loop matches every other shell whose "
+    "command line names the job, including another agent's identical loop, so "
+    "such loops keep each other alive forever. "
+)
 
 
-def is_teamlead_agent(event: dict) -> bool:
-    """Matched on the role suffix: the plugin's installed name is the user's."""
+def plugin_name() -> str:
+    manifest = Path(__file__).resolve().parent.parent / ".claude-plugin" / "plugin.json"
+    try:
+        name = json.loads(manifest.read_text()).get("name")
+    except (OSError, ValueError, AttributeError):
+        return "teamlead"
+    return name if isinstance(name, str) and name else "teamlead"
+
+
+def is_plugin_agent(event: dict) -> bool:
+    """`<this plugin>:<role>` exactly: another plugin's `x:verifier` is not ours."""
     agent_type = event.get("agent_type")
-    return isinstance(agent_type, str) and agent_type.endswith(ROLES)
+    if not isinstance(agent_type, str) or ":" not in agent_type:
+        return False
+    plugin, role = agent_type.rsplit(":", 1)
+    return plugin == plugin_name() and role in ROLES
 
 
-def reason_to_refuse(command: str, teamlead: bool) -> str | None:
-    loops = LOOP_RE.findall(command)
-    if any(SELF_MATCH_RE.search(loop) for loop in loops):
-        return ("`pgrep -f`/`pkill -f` in a wait loop matches the loop's own "
-                "shell, whose command line contains the pattern, so the loop "
-                "never ends. " + BOUNDED)
-    if teamlead and any(re.search(r"\bsleep\b", loop) for loop in loops):
+def reason_to_refuse(command: str, plugin_agent: bool) -> str | None:
+    code = QUOTED_RE.sub("''", command)
+    if not LOOP_RE.search(code):
+        return None
+    if PROCESS_WAIT_RE.search(code):
+        return PROCESS_WAIT + BOUNDED
+    if plugin_agent and SLEEP_RE.search(code):
         return BOUNDED
     return None
 
@@ -70,7 +92,7 @@ def main() -> int:
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
         return 0
-    reason = reason_to_refuse(command, is_teamlead_agent(event))
+    reason = reason_to_refuse(command, is_plugin_agent(event))
     if reason is None:
         return 0
     # JSON with exit 0, not exit 2: see deny() in deny-out-of-scope-writes.py.

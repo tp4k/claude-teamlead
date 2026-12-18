@@ -10,8 +10,11 @@ call in every session that loads the plugin.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HOOK = Path(__file__).resolve().parent.parent / "hooks" / "deny-unbounded-waits.py"
@@ -25,8 +28,20 @@ CASES: list[tuple[str, str | None, str, bool]] = [
      None, "while pgrep -f mutate.py >/dev/null; do sleep 15; done", True),
     ("pgrep with combined flags",
      None, "while pgrep -lf mutate.py; do sleep 5; done", True),
-    ("bracket trick does not self-match",
-     None, "while pgrep -f '[m]utate.py' >/dev/null; do sleep 15; done", False),
+    ("bracket pattern is still a process wait",
+     None, "while pgrep -f '[m]utate.py' >/dev/null; do sleep 15; done", True),
+    ("option operand before -f",
+     None, 'while pgrep -u "$USER" -f mutate.py; do sleep 1; done', True),
+    ("loop quoted as data passes",
+     None, "printf '%s' 'while pgrep -f mutate.py; do sleep 1; done'", False),
+    ("quoted done cannot hide sleep",
+     AGENT, "until grep -q READY f; do echo 'done waiting'; sleep 1; done", True),
+    ("nested loop cannot hide sleep",
+     AGENT, "until false; do for i in 1; do :; done; sleep 1; done", True),
+    ("another plugin's verifier",
+     "other-plugin:verifier", "until true; do sleep 1; done", False),
+    ("un-namespaced verifier",
+     "release-verifier", "until true; do sleep 1; done", False),
     ("pgrep without -f", None, "while pgrep python3; do sleep 5; done", False),
     ("unbounded grep loop, agent",
      AGENT, 'F=out.txt; until grep -q "^# fail" $F; do sleep 5; done; cat $F', True),
@@ -53,6 +68,23 @@ def run(agent_type: str | None, command: str, tool: str = "Bash") -> str:
     return done.stdout
 
 
+def registered_command_survives_spaced_root() -> bool:
+    """hooks.json's own command line, run by a shell from a root with a space."""
+    hooks = json.loads((HOOK.parent / "hooks.json").read_text())["hooks"]
+    command = next(h["command"] for entry in hooks["PreToolUse"]
+                   for h in entry["hooks"] if HOOK.name in h["command"])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "plugin with spaces"
+        shutil.copytree(HOOK.parent.parent, root,
+                        ignore=shutil.ignore_patterns(".git", "evals"))
+        event = {"tool_name": "Bash", "agent_type": AGENT,
+                 "tool_input": {"command": "until x; do sleep 1; done"}}
+        done = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(event),
+                              capture_output=True, text=True, check=False,
+                              env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(root)})
+    return done.returncode == 0 and '"deny"' in done.stdout
+
+
 def main() -> int:
     failed = 0
     cases = [*CASES, ("other tool is ignored", AGENT, "", False)]
@@ -64,7 +96,10 @@ def main() -> int:
         ok = got == refused
         failed += not ok
         print(f"{'PASS' if ok else 'FAIL'}  {name}")
-    print(f"\n{len(cases) - failed}/{len(cases)} passed")
+    ok = registered_command_survives_spaced_root()
+    failed += not ok
+    print(f"{'PASS' if ok else 'FAIL'}  registered command from a spaced root")
+    print(f"\n{len(cases) + 1 - failed}/{len(cases) + 1} passed")
     return 1 if failed else 0
 
 

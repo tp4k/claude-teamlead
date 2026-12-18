@@ -516,7 +516,11 @@ class Router:
         after the previous round's own commits, so the mutation gate re-runs
         the mutants that failed it with the fix in place. The range ends at
         this round's verified head, once there is one. With no such commit a
-        report that claims no work still halts, unless `recheck` holds."""
+        report that claims no work still halts, unless `recheck` holds or it is
+        blocked or partial: that round stopped on a question and contributes no
+        commits."""
+        if verdict(rep) in ("BLOCKED", "PARTIAL") and not self.listed_commits(rep):
+            return []
         def head_of(k: int) -> str:
             ver = self.r.phase_file("verifier", ws, k)
             m = SNAPSHOT_HEAD.search(ver.read_text(errors="replace")) if ver else None
@@ -532,6 +536,8 @@ class Router:
         if not fixes and not self.recheck(ws, rnd, rep):
             return self.check_commits(rep)
         earlier = self.round_commits(ws, rnd - 1, prev)
+        if not fixes and not earlier:  # a blocked round before: nothing to re-verify
+            return self.check_commits(rep)
         return [c for c in earlier if c not in fixes] + fixes
 
     def recheck(self, ws: int, rnd: int, rep: Path) -> bool:

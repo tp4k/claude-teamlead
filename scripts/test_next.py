@@ -2198,6 +2198,30 @@ def case_commitless_rework_takes_the_coordinator_fix(tmp: Path) -> None:
           bool(r.prompts("code-review"))
           and fix in w.read("briefs/review-r2-code.md"), r.detail())
 
+    w = World(tmp / "recheck")
+    work = failed_then_empty(w)
+    w.put("briefs/impl-ws1-r2.md", VERIFICATION + "- `true`\n- `test -f app.py`\n")
+    r = w.step()
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    mut = next((ln for ln in p.splitlines() if "mutate.py" in ln), "")
+    words = shlex.split(mut) if mut else []
+    commits = words[words.index("--commits") + 1:][:2] if "--commits" in words else []
+    check("a `commits: none` round whose brief changed the verification commands "
+          "→ its verifier re-runs round 1's commits under the new commands",
+          r.code == 0 and r.kinds() == ["teamlead:verifier"]
+          and commits[:1] == [work] and "test -f app.py" in mut
+          and f"{w.run}/verifier-r2.md" in r.out, r.detail())
+
+    w = World(tmp / "forgot")
+    failed_then_empty(w)
+    w.put("briefs/impl-ws1-r2.md", VERIFICATION + "- `true`\n- `test -f app.py`\n")
+    w.put("implementer-ws1-r2.md",
+          "# Implementer report — WS-1 — round 2\n\n## Commits\n\n\n"
+          "```\nstatus: done\nconfidence: high — x\ncommits:\n```\n")
+    r = w.step()
+    check("an empty commit list (not `none`) still halts, even with new commands",
+          r.code == 1 and "lists no commits" in r.out and not r.kinds(), r.detail())
+
     w = World(tmp / "bounded")
     work = failed_then_empty(w)
     fix = w.commit("coordinator-fix: a")

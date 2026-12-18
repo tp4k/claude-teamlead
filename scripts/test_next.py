@@ -2222,6 +2222,34 @@ def case_commitless_rework_takes_the_coordinator_fix(tmp: Path) -> None:
     check("an empty commit list (not `none`) still halts, even with new commands",
           r.code == 1 and "lists no commits" in r.out and not r.kinds(), r.detail())
 
+    w = World(tmp / "section-none")
+    work = failed_then_empty(w)
+    w.put("briefs/impl-ws1-r2.md", VERIFICATION + "- `true`\n- `test -f app.py`\n")
+    w.put("implementer-ws1-r2.md",
+          "# Implementer report — WS-1 — round 2\n\n## Commits\nnone (no new "
+          "commits this round)\n\n```\nstatus: done\nconfidence: high — x\n"
+          "commits: \n```\n")
+    r = w.step()
+    check("`none` under ## Commits with an empty routing `commits:` line counts as "
+          "an explicit none → verifier",
+          r.code == 0 and r.kinds() == ["teamlead:verifier"], r.detail())
+
+    w = World(tmp / "gate")
+    w.pin_base()
+    w.finished_round(1, 1, "APPROVED")
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK")
+    w.put("briefs/impl-ws1-r2.md", VERIFICATION + "- `true`\n- `test -f app.py`\n")
+    w.put("implementer-ws1-r2.md",
+          "# Implementer report — WS-1 — round 2\n\n## Commits\n\nnone\n\n"
+          "```\nstatus: done\nconfidence: high — x\ncommits: none\n```\n")
+    r = w.step()
+    check("a gate-driven `commits: none` round still halts, new commands or not: "
+          "an unchanged HEAD would only repeat the gate's triage",
+          r.code == 1 and "lists no commits" in r.out and not r.kinds(), r.detail())
+
     w = World(tmp / "bounded")
     work = failed_then_empty(w)
     fix = w.commit("coordinator-fix: a")

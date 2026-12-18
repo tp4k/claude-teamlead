@@ -51,7 +51,7 @@ and the head each Codex gate saw):
     unless a gate triage drove the round). With no such fix it halts, unless
     the report says `commits: none` and the round's brief changed the
     verification commands: then the previous round's commits are verified
-    again under them.
+    again under them (not in a gate-driven round: the gate needs a new HEAD).
   * `coordinator-fix:` commits are verified (verifier-fix-<k>.md) before the
     gate. The gate (codexCodeReview) packages the whole diff, waits for
     run_codex_review.py, falls back to the Opus reviewer when Codex failed
@@ -535,12 +535,20 @@ class Router:
         return [c for c in earlier if c not in fixes] + fixes
 
     def recheck(self, ws: int, rnd: int, rep: Path) -> bool:
-        """A report that says `commits: none` in a round whose brief changed the
-        verification commands: the previous round's commits are verified again
-        under the new commands. Unchanged commands would repeat the last result."""
-        said = [ln for ln in rep.read_text(errors="replace").splitlines()
+        """A report that says `commits: none` (or `none` under `## Commits`) in
+        a round whose brief changed the verification commands: the previous
+        round's commits are verified again under the new commands. Unchanged
+        commands would repeat the last result. A gate-driven round is left out:
+        the gate starts again only at a new HEAD, so it takes a coordinator-fix
+        commit."""
+        if self.gate_driven(ws, rnd):
+            return False
+        text = rep.read_text(errors="replace")
+        said = [ln.split(":", 1)[1].strip().lower() for ln in text.splitlines()
                 if ln.startswith("commits:")]
-        if not said or said[-1].split(":", 1)[1].strip().lower() != "none":
+        sec = COMMITS.search(text)
+        listed = sec.group(1).strip().lower() if sec else ""
+        if not (said and said[-1] == "none" or listed.startswith("none")):
             return False
 
         def runs(k: int) -> tuple[list[tuple[str, str]], str]:

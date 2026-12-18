@@ -848,6 +848,48 @@ def case_code_beside_lockfile_still_mutated(tmp: Path) -> None:
           and "NOTE:" not in out and repo.status() == "", out + err)
 
 
+STYLESHEETS = ("src/Plan.module.css", "src/theme.scss", "src/legacy.sass",
+               "src/vars.less", "src/Upper.CSS")
+CSS_RULE = ".stepColumn {\n  display: flex;\n  gap: 8px;\n}\n"
+
+
+def case_stylesheet_only_change_has_no_mutant(tmp: Path) -> None:
+    repo = Repo(tmp / "repo")
+    for name in STYLESHEETS:
+        repo.write(name, CSS_RULE)
+    commit = repo.commit("stream: styles")
+    code, out, err = mutate(repo, "--cmd", "true", "--commits", commit,
+                            "--max-generic", "1000")
+    verdict, n = summary(out)
+    notes = [ln for ln in out.splitlines() if ln.startswith("NOTE:")]
+    check("a stylesheet-only change (css/scss/sass/less, *.module.css, any "
+          "case) yields no mutant: PASS with every count 0 and a NOTE naming "
+          "each file as a stylesheet",
+          code == 0 and verdict == "PASS" and sum(n.values()) == 0
+          and not mutated_files(out) and repo.status() == ""
+          and len(notes) == 1
+          and all(f"{name} (stylesheet)" in notes[0] for name in STYLESHEETS),
+          out + err)
+
+
+def case_code_beside_stylesheet_only_code_mutated(tmp: Path) -> None:
+    repo = Repo(tmp / "repo")
+    repo.write("src/Plan.module.css", CSS_RULE)
+    repo.write("src/Plan.tsx", "export const on = a == b || c;\n")
+    commit = repo.commit("stream: tsx and css")
+    patch = write_probes(repo, [{"probe": "css probe", "file": "src/Plan.module.css",
+                                 "old": "gap: 8px", "new": "gap: 0"}])
+    code, out, err = mutate(repo, "--cmd", "true", "--commits", commit,
+                            "--max-generic", "1000", "--probes", patch)
+    hit = mutated_files(out)
+    check("a TSX file changed beside a stylesheet gets generic mutants, the "
+          "stylesheet none; an explicit probe on the stylesheet still runs",
+          code == 1 and ("src/Plan.tsx", 1) in hit
+          and {f for f, _ in hit} == {"src/Plan.tsx"}
+          and "css probe" in out and "NOT APPLIED" not in out
+          and "NOTE:" not in out and repo.status() == "", out + err)
+
+
 def case_manifest_scripts_mutated_dependency_data_not(tmp: Path) -> None:
     repo = Repo(tmp / "repo")
     repo.write("package.json", MANIFEST_BASE)
@@ -1366,6 +1408,8 @@ CASES = [
     case_prose_lines_not_mutated,
     case_lockfile_only_change_has_no_mutant,
     case_code_beside_lockfile_still_mutated,
+    case_stylesheet_only_change_has_no_mutant,
+    case_code_beside_stylesheet_only_code_mutated,
     case_manifest_scripts_mutated_dependency_data_not,
     case_linguist_generated_not_mutated,
     case_untracked_or_linked_targets_refused,

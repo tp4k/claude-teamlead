@@ -22,12 +22,15 @@ Mutants, in run order:
     verbatim. An `old` absent from the file is NOT APPLIED and fails the gate,
     because an unapplied probe measures nothing. `file` must be a tracked regular
     file (not a symlink, not untracked or ignored) inside the repo, or the run is
-    a usage error. Probes do not count against `--max-generic`.
+    a usage error. Probes do not count against `--max-generic`. A probe on a
+    file the generic pass skips (a stylesheet, say) still runs: it is explicit.
   * generic — text ops on this stream's changed lines only: delete the line,
     flip `==`/`!=`, `<`/`<=`, `&&`/`||`, `true`/`false`, drop `return`, drop
     `await`. Blank lines, comment-only lines, bare-string/docstring lines in `.py`
-    files, files ending `.md`/`.markdown`/`.rst`, test files, and paths that are
-    not tracked regular files inside the repo are skipped. So is data no test
+    files, files ending `.md`/`.markdown`/`.rst`, stylesheets (`.css`, `.scss`,
+    `.sass`, `.less`, `*.module.css` and the like, any case: jsdom applies no
+    layout, so no unit test can pin a declaration), test files, and paths that
+    are not tracked regular files inside the repo are skipped. So is data no test
     can pin: lockfiles (by basename: `pnpm-lock.yaml`, `package-lock.json`,
     `yarn.lock`, `Cargo.lock`, `go.sum`, ... see LOCKFILES), files
     `.gitattributes` marks `linguist-generated`, and the dependency data of a
@@ -110,6 +113,7 @@ DEFAULT_MAX_GENERIC = 20
 DEFAULT_TIME_BOX = 600.0
 COMMENT_PREFIXES = ("#", "//", "/*", "*", "--")
 PROSE_SUFFIXES = (".md", ".markdown", ".rst")
+STYLESHEET_SUFFIXES = (".css", ".scss", ".sass", ".less")
 LOCKFILES = frozenset((
     "pnpm-lock.yaml", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
     "bun.lock", "bun.lockb", "Cargo.lock", "poetry.lock", "uv.lock",
@@ -373,6 +377,8 @@ def exempt_file(repo: str, path: str) -> Optional[str]:
         return "test"
     if path.endswith(PROSE_SUFFIXES):
         return "prose"
+    if path.lower().endswith(STYLESHEET_SUFFIXES):
+        return "stylesheet"
     if Path(path).name in LOCKFILES:
         return "lockfile"
     if generated(repo, path):

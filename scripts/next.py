@@ -109,7 +109,8 @@ STAGE_LABEL = {"baseline": "baseline verification", "implement": "implementer",
 
 SECTION = re.compile(r"^##\s+Verification commands\s*$(.*?)(?=^##\s|\Z)",
                      re.M | re.S)
-BULLET = re.compile(r"^\s*[-*]\s+`([^`]+)`\s*$", re.M)
+# The first backtick span of a bullet that opens with one: a trailing note is prose.
+BULLET = re.compile(r"^\s*[-*]\s+`([^`]+)`", re.M)
 CHECK = re.compile(r"^\s*check:\s*(\S.*?)\s*$", re.M)
 BACKTICKED = re.compile(r"`([^`]+)`")
 CWD = re.compile(r"^[ \t]*cwd:[ \t]*(\S.*?)[ \t]*$")

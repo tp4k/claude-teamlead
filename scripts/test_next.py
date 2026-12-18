@@ -1084,6 +1084,24 @@ def case_cwd_applies_until_the_next_cwd_line(tmp: Path) -> None:
           f"{run_cmd!r} {mut_cmd!r}")
 
 
+def case_bullet_keeps_its_command_before_a_note(tmp: Path) -> None:
+    w = World(tmp)
+    add_files(w, {"ok.py": AT_ROOT, "noted.py": AT_ROOT, "first.py": AT_ROOT})
+    w.put("briefs/impl-ws1-r1.md", VERIFICATION
+          + "- `python3 ok.py`\n"
+          "- `python3 noted.py` (catches the `x` pins)\n"
+          "- `python3 first.py` or `python3 second.py`\n"
+          "- python3 bare.py\n")
+    run_cmd, mut_cmd = red_and_cmd(reported(w))
+    check("a plain bullet, a bullet with a trailing note and the first span of a "
+          "two-span bullet all reach the RED and mutation commands; the note, the "
+          "second span and an unbackticked bullet do not",
+          all(c.count("ok.py") == 1 and "noted.py" in c and "first.py" in c
+              and "second.py" not in c and "catches" not in c
+              and "bare.py" not in c and sh_code(c, w.repo) == 0
+              for c in (run_cmd, mut_cmd)), f"{run_cmd!r} {mut_cmd!r}")
+
+
 def case_bad_cwd_halts(tmp: Path) -> None:
     outside = tmp / "outside"
     outside.mkdir(parents=True)
@@ -2375,6 +2393,7 @@ CASES = [
     case_barrier_orders_stages,
     case_brief_cwd_reaches_red_and_mutation_commands,
     case_cwd_applies_until_the_next_cwd_line,
+    case_bullet_keeps_its_command_before_a_note,
     case_bad_cwd_halts,
     case_cwd_created_by_the_stream,
     case_coordinator_fix_carries_cwd,

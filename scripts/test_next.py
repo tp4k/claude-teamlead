@@ -1084,6 +1084,24 @@ def case_cwd_applies_until_the_next_cwd_line(tmp: Path) -> None:
           f"{run_cmd!r} {mut_cmd!r}")
 
 
+def case_bullet_keeps_its_command_before_a_note(tmp: Path) -> None:
+    w = World(tmp)
+    add_files(w, {"ok.py": AT_ROOT, "noted.py": AT_ROOT, "first.py": AT_ROOT})
+    w.put("briefs/impl-ws1-r1.md", VERIFICATION
+          + "- `python3 ok.py`\n"
+          "- `python3 noted.py` (catches the `x` pins)\n"
+          "- `python3 first.py` or `python3 second.py`\n"
+          "- python3 bare.py\n")
+    run_cmd, mut_cmd = red_and_cmd(reported(w))
+    check("a plain bullet, a bullet with a trailing note and the first span of a "
+          "two-span bullet all reach the RED and mutation commands; the note, the "
+          "second span and an unbackticked bullet do not",
+          all(c.count("ok.py") == 1 and "noted.py" in c and "first.py" in c
+              and "second.py" not in c and "catches" not in c
+              and "bare.py" not in c and sh_code(c, w.repo) == 0
+              for c in (run_cmd, mut_cmd)), f"{run_cmd!r} {mut_cmd!r}")
+
+
 def case_bad_cwd_halts(tmp: Path) -> None:
     outside = tmp / "outside"
     outside.mkdir(parents=True)
@@ -2180,6 +2198,73 @@ def case_commitless_rework_takes_the_coordinator_fix(tmp: Path) -> None:
           bool(r.prompts("code-review"))
           and fix in w.read("briefs/review-r2-code.md"), r.detail())
 
+    w = World(tmp / "recheck")
+    work = failed_then_empty(w)
+    w.put("briefs/impl-ws1-r2.md", VERIFICATION + "- `true`\n- `test -f app.py`\n")
+    r = w.step()
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    mut = next((ln for ln in p.splitlines() if "mutate.py" in ln), "")
+    words = shlex.split(mut) if mut else []
+    commits = words[words.index("--commits") + 1:][:2] if "--commits" in words else []
+    check("a `commits: none` round whose brief changed the verification commands "
+          "→ its verifier re-runs round 1's commits under the new commands",
+          r.code == 0 and r.kinds() == ["teamlead:verifier"]
+          and commits[:1] == [work] and "test -f app.py" in mut
+          and f"{w.run}/verifier-r2.md" in r.out, r.detail())
+
+    w = World(tmp / "forgot")
+    failed_then_empty(w)
+    w.put("briefs/impl-ws1-r2.md", VERIFICATION + "- `true`\n- `test -f app.py`\n")
+    w.put("implementer-ws1-r2.md",
+          "# Implementer report — WS-1 — round 2\n\n## Commits\n\n\n"
+          "```\nstatus: done\nconfidence: high — x\ncommits:\n```\n")
+    r = w.step()
+    check("an empty commit list (not `none`) still halts, even with new commands",
+          r.code == 1 and "lists no commits" in r.out and not r.kinds(), r.detail())
+
+    w = World(tmp / "section-none")
+    work = failed_then_empty(w)
+    w.put("briefs/impl-ws1-r2.md", VERIFICATION + "- `true`\n- `test -f app.py`\n")
+    w.put("implementer-ws1-r2.md",
+          "# Implementer report — WS-1 — round 2\n\n## Commits\nnone (no new "
+          "commits this round)\n\n```\nstatus: done\nconfidence: high — x\n"
+          "commits: \n```\n")
+    r = w.step()
+    check("`none` under ## Commits with an empty routing `commits:` line counts as "
+          "an explicit none → verifier",
+          r.code == 0 and r.kinds() == ["teamlead:verifier"], r.detail())
+
+    w = World(tmp / "after-blocked")
+    w.pin_base()
+    w.put("implementer-ws1-r1.md",
+          "# Implementer report — WS-1 — round 1\n\n## Commits\n\nnone\n\n"
+          "```\nstatus: blocked\nconfidence: high — x\ncommits: none\n"
+          "question: may the fence grow?\n```\n")
+    w.put("briefs/impl-ws1-r2.md", VERIFICATION + "- `true`\n- `test -f app.py`\n")
+    w.put("implementer-ws1-r2.md",
+          "# Implementer report — WS-1 — round 2\n\n## Commits\n\nnone\n\n"
+          "```\nstatus: done\nconfidence: high — x\ncommits: none\n```\n")
+    r = w.step()
+    check("`commits: none` after a blocked round with no commits halts: there is "
+          "nothing to re-verify",
+          r.code == 1 and "lists no commits" in r.out and not r.kinds(), r.detail())
+
+    w = World(tmp / "gate")
+    w.pin_base()
+    w.finished_round(1, 1, "APPROVED")
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK")
+    w.put("briefs/impl-ws1-r2.md", VERIFICATION + "- `true`\n- `test -f app.py`\n")
+    w.put("implementer-ws1-r2.md",
+          "# Implementer report — WS-1 — round 2\n\n## Commits\n\nnone\n\n"
+          "```\nstatus: done\nconfidence: high — x\ncommits: none\n```\n")
+    r = w.step()
+    check("a gate-driven `commits: none` round still halts, new commands or not: "
+          "an unchanged HEAD would only repeat the gate's triage",
+          r.code == 1 and "lists no commits" in r.out and not r.kinds(), r.detail())
+
     w = World(tmp / "bounded")
     work = failed_then_empty(w)
     fix = w.commit("coordinator-fix: a")
@@ -2404,6 +2489,7 @@ CASES = [
     case_barrier_orders_stages,
     case_brief_cwd_reaches_red_and_mutation_commands,
     case_cwd_applies_until_the_next_cwd_line,
+    case_bullet_keeps_its_command_before_a_note,
     case_bad_cwd_halts,
     case_cwd_created_by_the_stream,
     case_coordinator_fix_carries_cwd,

@@ -34,7 +34,10 @@ from pathlib import Path
 
 ROLES = {"implementer", "verifier", "triage", "planner", "plan-validator",
          "plan-reviewer", "writer", "code-reviewer"}
-QUOTED_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+# A quoted string, or a comment: `#` starting a word, outside quotes, to end of line.
+QUOTED_RE = re.compile(
+    r"'[^']*'|\"(?:\\.|[^\"\\])*\"|(?:^|(?<=[\s;&|()]))#[^\n]*", re.M
+)
 SHELL = r"\b(?:ba|z|da|k)?sh\b"
 SHELL_C_RE = re.compile(SHELL + r"(?:\s+-[a-zA-Z]+)*\s+-[a-zA-Z]*c\s*$")
 SHELL_STDIN_RE = re.compile(SHELL + r"(?:\s+-[a-zA-Z]+)*\s*$")
@@ -93,7 +96,11 @@ def drop_heredocs(command: str) -> str:
         rest = match.group(3)
         if SHELL_STDIN_RE.search(line):
             return f"{rest}\n{match.group(4)}\n"
-        return f"{rest}\n"
+        if match.group(1):
+            return f"{rest}\n"
+        # Unquoted `<<EOF` still runs each $(...) in the body, whatever reads it.
+        subs = "".join(f"; {sub} ;" for sub in SUBST_RE.findall(match.group(4)))
+        return f"{rest}{subs}\n"
     return HEREDOC_RE.sub(keep, command)
 
 
@@ -106,6 +113,8 @@ def code_only(command: str) -> str:
     """
     def keep(match: re.Match[str]) -> str:
         quoted = match.group(0)
+        if quoted.startswith("#"):
+            return ""
         if SHELL_C_RE.search(command[:match.start()]):
             return f"; {code_only(quoted[1:-1])} ;"
         if quoted.startswith('"'):

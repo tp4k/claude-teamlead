@@ -235,6 +235,15 @@ class Outcomes(unittest.TestCase):
         self.assertIn("baseline-ws2.md", second.out)
         self.assertNotIn("teamlead:implementer", second.out)
 
+    def test_current_brief_takes_noted_commands_as_the_current_section(self) -> None:
+        w = World(self.root / "noted")
+        w.put("briefs/impl-ws1-r1.md", "## Verification commands\n- `old check`\n")
+        w.put("briefs/impl-ws1-r2.md", "## Verification commands\n"
+              "- `new check` (catches the `x` pins)\n")
+        view = current_brief.write(w.run, 1, 2).read_text()
+        self.assertIn("new check", view)
+        self.assertNotIn("old check", view)
+
     def test_current_brief_keeps_latest_scope_and_prior_decisions(self) -> None:
         w = World(self.root / "brief")
         w.put("briefs/impl-ws1-r1.md", "## Scope\n```scope\nold.py\n```\n"

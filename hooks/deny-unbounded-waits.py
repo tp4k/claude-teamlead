@@ -18,7 +18,8 @@ days. Two shapes did that in real runs:
 
 The check is lexical, not a shell parser. Quoted data is dropped, so a loop
 quoted as data passes and a quoted `done` cannot hide a loop's `sleep`; quoted
-code (`bash -c '...'`, `"$(...)"`) is kept and inspected. Each rule looks only
+code (`bash -c '...'`, `"$(...)"`) is kept and inspected. Heredoc bodies are
+data too, unless the heredoc feeds a shell (`bash <<EOF`). Each rule looks only
 inside one loop, from its keyword to its own `done`, so a `pgrep` or `sleep`
 next to a finished loop is not a wait.
 macOS ships no `timeout`, so the bounded form offered is a counted `for` loop,
@@ -34,7 +35,12 @@ from pathlib import Path
 ROLES = {"implementer", "verifier", "triage", "planner", "plan-validator",
          "plan-reviewer", "writer", "code-reviewer"}
 QUOTED_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
-SHELL_C_RE = re.compile(r"\s-[a-zA-Z]*c\s*$")  # `bash -c`, `zsh -lc`
+SHELL = r"\b(?:ba|z|da|k)?sh\b"
+SHELL_C_RE = re.compile(SHELL + r"(?:\s+-[a-zA-Z]+)*\s+-[a-zA-Z]*c\s*$")
+SHELL_STDIN_RE = re.compile(SHELL + r"(?:\s+-[a-zA-Z]+)*\s*$")
+HEREDOC_RE = re.compile(
+    r"<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(.*?)(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)",
+    re.DOTALL)
 SUBST_RE = re.compile(r"\$\(([^()]*)\)")
 # A keyword only in command position: at the start or after a separator.
 LOOP_RE = re.compile(r"(?:^|[;&|({\n]|\bdo|\bthen|\belse)\s*(?:until|while)\b")
@@ -76,11 +82,27 @@ def is_plugin_agent(event: dict) -> bool:
     return plugin == plugin_name() and role in ROLES
 
 
+def drop_heredocs(command: str) -> str:
+    """Heredoc bodies are data (`cat <<'EOF'`) unless a shell reads them.
+
+    Done before quotes: an apostrophe in a body would pair with a quote on
+    another line and swallow the code between them.
+    """
+    def keep(match: re.Match[str]) -> str:
+        line = command[:match.start()].rsplit("\n", 1)[-1]
+        rest = match.group(3)
+        if SHELL_STDIN_RE.search(line):
+            return f"{rest}\n{match.group(4)}\n"
+        return f"{rest}\n"
+    return HEREDOC_RE.sub(keep, command)
+
+
 def code_only(command: str) -> str:
     """The command with quoted data dropped and quoted code kept inline.
 
-    A quoted string is data (`printf '...'`) unless a shell runs it: the
-    argument of `<shell> -c`, or a `$(...)` inside double quotes.
+    A quoted string is data (`printf '...'`, `grep -c '...'`) unless a shell
+    runs it: the argument of `sh|bash|zsh|dash|ksh -c`, or a `$(...)` inside
+    double quotes.
     """
     def keep(match: re.Match[str]) -> str:
         quoted = match.group(0)
@@ -108,7 +130,7 @@ def loop_spans(code: str) -> list[str]:
 
 
 def reason_to_refuse(command: str, plugin_agent: bool) -> str | None:
-    loops = loop_spans(code_only(command))
+    loops = loop_spans(code_only(drop_heredocs(command)))
     if any(PROCESS_WAIT_RE.search(loop) for loop in loops):
         return PROCESS_WAIT + BOUNDED
     if plugin_agent and any(SLEEP_RE.search(loop) for loop in loops):

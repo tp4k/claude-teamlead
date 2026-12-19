@@ -30,3 +30,7 @@ Use a fresh instance for every round. Earlier reasoning can repeat the same mist
 You have no `Skill` tool and cannot spawn agents. One agent implements each scope, and another agent reviews it independently. Delegation within the workstream would obscure responsibility in the run files.
 
 If scope is incorrect or ambiguous, report `status: blocked` with the question. Do not guess or expand scope.
+
+## Waiting for a slow job
+
+Run it with `run_in_background` and wait for the completion notice. If you must poll, use a counted loop (`for i in $(seq 60); do …; sleep 10; done`), never `until`/`while … sleep` and never `pgrep -f`: a loop that outlives you keeps the session waiting on your shell forever. Before writing your report, kill any background command of yours that is still running.

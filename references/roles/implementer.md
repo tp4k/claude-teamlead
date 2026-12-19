@@ -173,7 +173,8 @@ Use a fresh agent for round `M ≥ 2`. Reconstruct context from files.
 6. A coverage test for existing behavior cannot fail at RED. Commit it separately and use `red: n/a — behaviour already present`. Its evidence is the requested mutation now failing that test.
 7. Check the freeze against every round's RED commits. A frozen line may change only when a finding explicitly identifies that test as wrong. A mechanism-only assertion without governing authority can be such an error, but document it for review before a subsequent attempt changes the frozen lines. Discretion over implementation never authorizes unilateral removal or weakening. Report each actual `RED_CHANGED` line beside that finding, including renamed test definitions and removed setup lines, and preserve valid behavioral coverage.
 8. Take this round's `red:` evidence from a run of the new tests right after this round's RED commit, as in step 6 of the TDD list. Earlier RED commits predate the new tests. Skip it if this round has no RED commit. Run the freeze check without a run option; the verifier reruns this round's RED alone.
-9. Use the same report structure with the current round number.
+9. When a finding is already fixed at HEAD and the brief changed only the verification commands, commit nothing and end the routing block with `commits: none`: `next.py` then verifies the previous round's commits again under the new commands. With unchanged commands, or in a round the Codex gate asked for, a `commits: none` report halts the run for a `coordinator-fix:` commit.
+10. Use the same report structure with the current round number.
 
 ## Output
 

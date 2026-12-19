@@ -6,6 +6,9 @@ import re
 from pathlib import Path
 
 DECISIONS = re.compile(r"^```decision-records\s*\n(.*?)^```", re.M | re.S)
+# A verification command: the first backtick span of a bullet that opens with
+# one; a trailing note is prose. next.py reads the same bullets with it.
+BULLET = re.compile(r"^\s*[-*]\s+`([^`]+)`", re.M)
 INHERITED = ("Repo", "Scope", "Spec", "Observable acceptance", "Test plan",
              "Reuse and scope", "Do not touch", "Project forbiddens",
              "Verification commands")
@@ -44,7 +47,7 @@ def has_constraint(name: str, body: str) -> bool:
     if name == "Scope":
         return bool(re.search(r"^```scope\s*\n.*?^```", body, re.M | re.S))
     if name == "Verification commands":
-        return bool(re.search(r"^\s*[-*]\s+`([^`]+)`\s*$", body, re.M))
+        return bool(BULLET.search(body))
     return bool(body.strip())
 
 

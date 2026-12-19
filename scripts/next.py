@@ -48,7 +48,10 @@ and the head each Codex gate saw):
   * A rework round whose report lists no commits takes the previous round's
     commits plus the `coordinator-fix:` commits made since its verified
     `head:`, and they go through that round's verifier (and its reviewers,
-    unless a gate triage drove the round). With no such fix it halts.
+    unless a gate triage drove the round). With no such fix it halts, unless
+    the report says `commits: none` and the round's brief changed the
+    verification commands: then the previous round's commits are verified
+    again under them (not in a gate-driven round: the gate needs a new HEAD).
   * `coordinator-fix:` commits are verified (verifier-fix-<k>.md) before the
     gate. The gate (codexCodeReview) packages the whole diff, waits for
     run_codex_review.py, falls back to the Opus reviewer when Codex failed
@@ -109,7 +112,7 @@ STAGE_LABEL = {"baseline": "baseline verification", "implement": "implementer",
 
 SECTION = re.compile(r"^##\s+Verification commands\s*$(.*?)(?=^##\s|\Z)",
                      re.M | re.S)
-BULLET = re.compile(r"^\s*[-*]\s+`([^`]+)`\s*$", re.M)
+BULLET = current_brief.BULLET
 CHECK = re.compile(r"^\s*check:\s*(\S.*?)\s*$", re.M)
 BACKTICKED = re.compile(r"`([^`]+)`")
 CWD = re.compile(r"^[ \t]*cwd:[ \t]*(\S.*?)[ \t]*$")
@@ -512,8 +515,9 @@ class Router:
         after the previous round's own commits, so the mutation gate re-runs
         the mutants that failed it with the fix in place. The range ends at
         this round's verified head, once there is one. With no such commit a
-        report that claims no work still halts, unless it is blocked or partial:
-        that round stopped on a question and contributes no commits."""
+        report that claims no work still halts, unless `recheck` holds or it is
+        blocked or partial: that round stopped on a question and contributes no
+        commits."""
         if verdict(rep) in ("BLOCKED", "PARTIAL") and not self.listed_commits(rep):
             return []
         def head_of(k: int) -> str:
@@ -521,18 +525,41 @@ class Router:
             m = SNAPSHOT_HEAD.search(ver.read_text(errors="replace")) if ver else None
             return self.resolve(m.group(1)) if m else ""
         prev = self.r.report(ws, rnd - 1) if rnd > 1 else None
-        since = head_of(rnd - 1) if prev else ""
+        if self.listed_commits(rep) or prev is None:
+            return self.check_commits(rep)
+        since = head_of(rnd - 1)
         until = head_of(rnd) or self.head()
-        if (self.listed_commits(rep) or not since
-                or not self.is_ancestor(since, until)):
-            return self.check_commits(rep)
         fixes = [c for c, s in self.between(since, until)
-                 if s.startswith("coordinator-fix:")]
-        if not fixes:
+                 if s.startswith("coordinator-fix:")] \
+            if since and self.is_ancestor(since, until) else []
+        if not fixes and not self.recheck(ws, rnd, rep):
             return self.check_commits(rep)
-        assert prev is not None
         earlier = self.round_commits(ws, rnd - 1, prev)
+        if not fixes and not earlier:  # a blocked round before: nothing to re-verify
+            return self.check_commits(rep)
         return [c for c in earlier if c not in fixes] + fixes
+
+    def recheck(self, ws: int, rnd: int, rep: Path) -> bool:
+        """A report that says `commits: none` (or `none` under `## Commits`) in
+        a round whose brief changed the verification commands: the previous
+        round's commits are verified again under the new commands. Unchanged
+        commands would repeat the last result. A gate-driven round is left out:
+        the gate starts again only at a new HEAD, so it takes a coordinator-fix
+        commit."""
+        if self.gate_driven(ws, rnd):
+            return False
+        text = rep.read_text(errors="replace")
+        said = [ln.split(":", 1)[1].strip().lower() for ln in text.splitlines()
+                if ln.startswith("commits:")]
+        sec = COMMITS.search(text)
+        listed = sec.group(1).strip().lower() if sec else ""
+        if not (said and said[-1] == "none" or listed.startswith("none")):
+            return False
+
+        def runs(k: int) -> tuple[list[tuple[str, str]], str]:
+            cmds, check, _ = self.brief_commands(ws, k)
+            return [(c.text, c.cwd) for c in cmds], check
+        return runs(rnd) != runs(rnd - 1)
 
     def red_hashes(self, rep: Path) -> list[str]:
         found: list[str] = []

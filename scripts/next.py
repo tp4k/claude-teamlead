@@ -337,7 +337,11 @@ class Router:
     def brief_commands(self, ws: int, rnd: int) -> tuple[list[BriefCmd], str, str]:
         """(commands, check command, the whole section) of one impl brief.
 
-        A rework brief may omit the section: the nearest earlier one has it."""
+        A rework brief may omit the section: the nearest earlier one has it.
+        A section without a `check:` line inherits the nearest earlier one: a
+        hand-written rework brief that restates its commands rarely restates
+        the check, and losing it turns every killed mutant UNCLASSIFIED."""
+        found: tuple[list[BriefCmd], str] | None = None
         for k in range(rnd, 0, -1):
             brief = self.r.brief(ws, k)
             try:
@@ -345,10 +349,18 @@ class Router:
             except OSError:
                 continue
             sec = SECTION.search(text)
+            chk = CHECK.search(sec.group(1)) if sec else None
+            if found:
+                if chk:
+                    return found[0], chk.group(1), found[1]
+                continue
             cmds = self.section_commands(brief, text, sec) if sec else []
             if sec and cmds:
-                chk = CHECK.search(sec.group(1))
-                return cmds, chk.group(1) if chk else "", sec.group(0).strip()
+                if chk:
+                    return cmds, chk.group(1), sec.group(0).strip()
+                found = (cmds, sec.group(0).strip())
+        if found:
+            return found[0], "", found[1]
         raise Halt(f"impl-ws{ws}-r{rnd}.md and the rounds before it have no "
                    "`## Verification commands` bullets (- `<command>`): the "
                    "verifier would have nothing to run")

@@ -565,6 +565,26 @@ def case_verifier_spawn_carries_red_run(tmp: Path) -> None:
           f"{red2}" in p and first[0] not in p.split("--run", 1)[-1].split("\n")[0]
           and f"--commits {red2} {green2}" in p, r.detail())
 
+    # A rework brief that restates its commands but drops `check:` keeps the
+    # nearest earlier round's check: without it every killed mutant of a
+    # compiled language comes back UNCLASSIFIED.
+    w4 = World(tmp / "rework-check", check_cmd=True)
+    w4.pin_base()
+    w4.finished_round(1, 1, "NEEDS_REWORK")
+    w4.rework_brief(1, 2)
+    w4.finished_round(1, 2, "NEEDS_REWORK")
+    w4.put("briefs/impl-ws1-r3.md", "# rework — round 3\n\n## Verification "
+           "commands\n\n- `python3 -m unittest -q`\n")
+    w4.report(1, 3, [w4.commit("round three")])
+    r = w4.step()
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    mutate = next((ln for ln in p.splitlines() if "mutate.py" in ln), "")
+    check("a rework brief with its own commands but no check: line inherits the "
+          "nearest earlier check, and runs its own commands",
+          "--check-cmd 'python3 -m py_compile {file}'" in mutate
+          and "python3 -m unittest -q" in mutate
+          and "ruff check" not in mutate, r.detail())
+
 
 def case_baseline_failures_leave_the_mutation_gate(tmp: Path) -> None:
     """A command that already fails at the base kills every mutant, so the gate

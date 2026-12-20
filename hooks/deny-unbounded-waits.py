@@ -46,7 +46,8 @@ SHELL_STDIN_RE = re.compile(SHELL + r"(?:\s+(?:-[a-zA-Z]+|\d*>>?&?\s*\S+))*\s*$"
 HEREDOC_RE = re.compile(
     r"<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(.*?)(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)",
     re.DOTALL)
-SUBST_RE = re.compile(r"\$\(([^()]*)\)")
+# `\$(...)` is literal text, not a substitution.
+SUBST_RE = re.compile(r"(?<!\\)\$\(([^()]*)\)")
 # A keyword only in command position: at the start or after a separator.
 LOOP_RE = re.compile(r"(?:^|[;&|({`\n]|\bdo|\bthen|\belse)\s*(?:until|while)\b")
 DO_DONE_RE = re.compile(r"(?:^|[;&|(){}\n])\s*(do|done)\b")

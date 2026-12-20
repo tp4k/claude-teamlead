@@ -108,6 +108,8 @@ CASES: list[tuple[str, str | None, str, bool]] = [
      None, "bash \\\n  <<'EOF'\nwhile pgrep -f mutate.py; do sleep 5; done\nEOF", True),
     ("command -v only looks sleep up, agent",
      AGENT, 'while read -r t; do command -v sleep "$t"; done < tools.txt', False),
+    ("escaped $(...) in an unquoted heredoc is text",
+     None, "cat <<EOF\n\\$(while pgrep -f worker.py; do sleep 1; done)\nEOF", False),
     ("path-qualified shell -fc",
      None, "/bin/zsh -fc 'while pgrep -f mutate.py; do sleep 1; done'", True),
     ("pgrep without -f", None, "while pgrep python3; do sleep 5; done", False),

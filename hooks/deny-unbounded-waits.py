@@ -54,7 +54,9 @@ DO_DONE_RE = re.compile(r"(?:^|[;&|(){}\n])\s*(do|done)\b")
 # `grep -n sleep f` and `echo pgrep -f x` do not.
 COMMAND = (r"(?:^|[;&|({`!\n]|\bdo|\bthen|\belse|\bwhile|\buntil|\bif)\s*"
            # assignments, wrappers and their flags: `LC_ALL=C`, `time`, `nice -n 5`
-           r"(?:(?:\w+=\S*|command|exec|time|nice|nohup|env|sudo|-\S+|\d+)\s+)*"
+           # `command -v x` only looks x up, so it is no wrapper
+           r"(?:(?:\w+=\S*|command(?!\s+-[vV])|exec|time|nice|nohup|env|sudo|-\S+|\d+)"
+           r"\s+)*"
            r"(?:\S*/)?")
 SLEEP_RE = re.compile(COMMAND + r"sleep\b")
 PROCESS_WAIT_RE = re.compile(COMMAND + r"p(?:grep|kill)\b[^;&|\n]*\s-[a-zA-Z]*f")
@@ -100,7 +102,8 @@ def drop_heredocs(command: str) -> str:
     another line and swallow the code between them.
     """
     def keep(match: re.Match[str]) -> str:
-        line = command[:match.start()].rsplit("\n", 1)[-1]
+        # The logical line: `bash \<newline> <<EOF` still feeds the body to bash.
+        line = command[:match.start()].replace("\\\n", " ").rsplit("\n", 1)[-1]
         rest = match.group(3)
         if SHELL_STDIN_RE.search(line):
             return f"{rest}\n{match.group(4)}\n"

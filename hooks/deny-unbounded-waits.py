@@ -38,7 +38,8 @@ ROLES = {"implementer", "verifier", "triage", "planner", "plan-validator",
 QUOTED_RE = re.compile(
     r"'[^']*'|\"(?:\\.|[^\"\\])*\"|(?:^|(?<=[\s;&|()]))#[^\n]*", re.M
 )
-SHELL = r"\b(?:ba|z|da|k)?sh\b"
+# A shell word, not a suffix: `/bin/zsh` and `nohup bash` count, `wait.sh` does not.
+SHELL = r"(?:^|(?<=[\s;&|({/]))(?:ba|z|da|k)?sh\b"
 SHELL_C_RE = re.compile(SHELL + r"(?:\s+-[a-zA-Z]+)*\s+-[a-zA-Z]*c\s*$")
 # A shell reading stdin, flags and redirects allowed: `bash -s >log 2>&1 <<EOF`.
 SHELL_STDIN_RE = re.compile(SHELL + r"(?:\s+(?:-[a-zA-Z]+|\d*>>?&?\s*\S+))*\s*$")
@@ -50,7 +51,9 @@ SUBST_RE = re.compile(r"\$\(([^()]*)\)")
 LOOP_RE = re.compile(r"(?:^|[;&|({\n]|\bdo|\bthen|\belse)\s*(?:until|while)\b")
 DO_DONE_RE = re.compile(r"(?:^|[;&|(){}\n])\s*(do|done)\b")
 # `sleep` as a command, not as an argument (`grep -n sleep f`).
-SLEEP_RE = re.compile(r"(?:^|[;&|({\n]|\bdo|\bthen|\belse)\s*sleep\b")
+SLEEP_RE = re.compile(
+    r"(?:^|[;&|({\n]|\bdo|\bthen|\belse)\s*(?:command\s+|exec\s+)?(?:\S*/)?sleep\b"
+)
 PROCESS_WAIT_RE = re.compile(r"\bp(?:grep|kill)\b[^;&|\n]*\s-[a-zA-Z]*f")
 
 BOUNDED = (

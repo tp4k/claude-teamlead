@@ -50,11 +50,12 @@ SUBST_RE = re.compile(r"\$\(([^()]*)\)")
 # A keyword only in command position: at the start or after a separator.
 LOOP_RE = re.compile(r"(?:^|[;&|({`\n]|\bdo|\bthen|\belse)\s*(?:until|while)\b")
 DO_DONE_RE = re.compile(r"(?:^|[;&|(){}\n])\s*(do|done)\b")
-# `sleep` as a command, not as an argument (`grep -n sleep f`).
-SLEEP_RE = re.compile(
-    r"(?:^|[;&|({`\n]|\bdo|\bthen|\belse)\s*(?:command\s+|exec\s+)?(?:\S*/)?sleep\b"
-)
-PROCESS_WAIT_RE = re.compile(r"\bp(?:grep|kill)\b[^;&|\n]*\s-[a-zA-Z]*f")
+# A command word, not an argument: `do sleep 5` and `until ! pgrep -f x` count,
+# `grep -n sleep f` and `echo pgrep -f x` do not.
+COMMAND = (r"(?:^|[;&|({`!\n]|\bdo|\bthen|\belse|\bwhile|\buntil|\bif)\s*"
+           r"(?:command\s+|exec\s+)?(?:\S*/)?")
+SLEEP_RE = re.compile(COMMAND + r"sleep\b")
+PROCESS_WAIT_RE = re.compile(COMMAND + r"p(?:grep|kill)\b[^;&|\n]*\s-[a-zA-Z]*f")
 
 BOUNDED = (
     "Do not poll in an until/while loop: the harness moves it to the "
@@ -148,6 +149,7 @@ def reason_to_refuse(command: str, plugin_agent: bool) -> str | None:
     # never starts a command. shortcut: misreads `\\`` (escaped backslash, then a
     # real backtick), which nobody writes in a wait loop.
     command = command.replace("\\`", "_")
+    command = command.replace("\\\n", " ")  # bash joins a continued line
     loops = loop_spans(code_only(drop_heredocs(command)))
     if any(PROCESS_WAIT_RE.search(loop) for loop in loops):
         return PROCESS_WAIT + BOUNDED

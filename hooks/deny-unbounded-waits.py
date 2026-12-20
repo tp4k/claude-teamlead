@@ -144,6 +144,10 @@ def loop_spans(code: str) -> list[str]:
 
 
 def reason_to_refuse(command: str, plugin_agent: bool) -> str | None:
+    # An escaped backtick is a literal character: glue it to the next word so it
+    # never starts a command. shortcut: misreads `\\`` (escaped backslash, then a
+    # real backtick), which nobody writes in a wait loop.
+    command = command.replace("\\`", "_")
     loops = loop_spans(code_only(drop_heredocs(command)))
     if any(PROCESS_WAIT_RE.search(loop) for loop in loops):
         return PROCESS_WAIT + BOUNDED

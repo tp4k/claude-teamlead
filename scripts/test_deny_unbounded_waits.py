@@ -90,6 +90,8 @@ CASES: list[tuple[str, str | None, str, bool]] = [
      None, "echo `bash -c 'while pgrep -f worker.py; do sleep 1; done'`", True),
     ("loop inside backticks, agent",
      AGENT, "x=`until grep -q DONE f; do sleep 5; done`", True),
+    ("escaped backticks are printed text",
+     None, "echo \\`bash -c 'while pgrep -f worker.py; do sleep 1; done'\\`", False),
     ("path-qualified shell -fc",
      None, "/bin/zsh -fc 'while pgrep -f mutate.py; do sleep 1; done'", True),
     ("pgrep without -f", None, "while pgrep python3; do sleep 5; done", False),

@@ -53,7 +53,9 @@ DO_DONE_RE = re.compile(r"(?:^|[;&|(){}\n])\s*(do|done)\b")
 # A command word, not an argument: `do sleep 5` and `until ! pgrep -f x` count,
 # `grep -n sleep f` and `echo pgrep -f x` do not.
 COMMAND = (r"(?:^|[;&|({`!\n]|\bdo|\bthen|\belse|\bwhile|\buntil|\bif)\s*"
-           r"(?:command\s+|exec\s+)?(?:\S*/)?")
+           # assignments, wrappers and their flags: `LC_ALL=C`, `time`, `nice -n 5`
+           r"(?:(?:\w+=\S*|command|exec|time|nice|nohup|env|sudo|-\S+|\d+)\s+)*"
+           r"(?:\S*/)?")
 SLEEP_RE = re.compile(COMMAND + r"sleep\b")
 PROCESS_WAIT_RE = re.compile(COMMAND + r"p(?:grep|kill)\b[^;&|\n]*\s-[a-zA-Z]*f")
 
@@ -149,8 +151,10 @@ def reason_to_refuse(command: str, plugin_agent: bool) -> str | None:
     # never starts a command. shortcut: misreads `\\`` (escaped backslash, then a
     # real backtick), which nobody writes in a wait loop.
     command = command.replace("\\`", "_")
-    command = command.replace("\\\n", " ")  # bash joins a continued line
-    loops = loop_spans(code_only(drop_heredocs(command)))
+    # bash joins a continued line, but not inside a quoted heredoc body: join after
+    # the bodies are gone, or a body's trailing `\` would swallow its EOF line.
+    code = drop_heredocs(command).replace("\\\n", " ")
+    loops = loop_spans(code_only(code))
     if any(PROCESS_WAIT_RE.search(loop) for loop in loops):
         return PROCESS_WAIT + BOUNDED
     if plugin_agent and any(SLEEP_RE.search(loop) for loop in loops):

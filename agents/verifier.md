@@ -28,3 +28,7 @@ Two scripts named in your prompt change the tree on purpose and restore it: the 
 Include actual command output. The next implementer needs the traceback. A report that only says "tests failed" does not satisfy your contract.
 
 Report a missing binary, incorrect working directory, exit 126/127, sandbox denial, or timeout as `CANNOT_RUN`. These indicate an environment problem. Reporting them as test failures can cause repeated changes to working code.
+
+## Waiting for a slow job
+
+Run it with `run_in_background` and wait for the completion notice. If you must poll, use a counted loop (`for i in $(seq 60); do …; sleep 10; done`), never `until`/`while … sleep` and never `pgrep -f`: a loop that outlives you keeps the session waiting on your shell forever. Before writing your report, kill any background command of yours that is still running.

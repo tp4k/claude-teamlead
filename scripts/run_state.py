@@ -139,7 +139,7 @@ class Run:
         found = {int(n) for n in WS_HEADING.findall(self.text("plan.md"))}
         if not found:
             found = {int(m.group(1)) for f in (self.run / "briefs").glob("impl-ws*.md")
-                     if (m := re.match(r"impl-ws(\d+)-r\d+\.md$", f.name))}
+                     if (m := re.match(r"impl-ws(\d+)-r[1-9]\d*\.md$", f.name))}
         return sorted(found) or [1]
 
     def axes(self, ws: int | None = None, rnd: int = 1) -> tuple[str, ...]:

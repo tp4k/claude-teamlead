@@ -2019,6 +2019,8 @@ def case_coordinator_fix_reverified(tmp: Path) -> None:
           and f"--out {w.run}/mutation-fix-1.md" in p)
     check("a coordinator-fix commit → a verifier with the mutation gate, before "
           "the Codex gate", bool(ok), r.detail())
+    check("…and it compares against the streams' baselines, not a WS-0 one",
+          f"{w.run}/baseline-ws1.md" in p and "baseline-ws0" not in p, r.detail())
 
     w.put("verifier-fix-1.md", "# Verifier\n\nOUTCOME: PASS\n")
     w.put("mutation-fix-1.md", "MUTATION: PASS killed=1 survived=0 invalid=0 "

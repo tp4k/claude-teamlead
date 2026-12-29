@@ -992,7 +992,9 @@ class Router:
                      "pre-existing passed, quote its last `MUTATION:` line under "
                      "`## Mutation`:\n"
                      f"   {steps[-1]}")
-        baseline = self.run / f"baseline-ws{ws}.md"
+        # Round 0 verifies coordinator fixes with every stream's commands.
+        baseline = ", ".join(str(self.run / f"baseline-ws{n}.md")
+                             for n in ([ws] if rnd else self.r.roster))
         lines = [
             self.head_line(),
             label,

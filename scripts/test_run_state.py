@@ -1126,6 +1126,7 @@ def case_rounds_past_eleven_are_seen(tmp: Path) -> None:
                                   "briefs/impl-ws0-r060.md": BRIEF}))
     check("round 0 and zero-padded rounds are not rounds", odd.round_of(0) == 1,
           str(odd.round_of(0)))
+    check("…and add no workstream to the roster", odd.roster == [1], str(odd.roster))
 
 
 def case_workstream_zero_is_a_stream(tmp: Path) -> None:

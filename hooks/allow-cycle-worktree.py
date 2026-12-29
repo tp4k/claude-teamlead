@@ -55,10 +55,10 @@ def linked_tree(tree: Path) -> bool:
         dot_git = tree / ".git"
         if dot_git.is_symlink():  # would borrow another tree's registration
             return False
-        pointer = dot_git.read_text().strip()
-        if not pointer.startswith("gitdir:"):
+        pointer = dot_git.read_text().rstrip("\r\n")
+        if not pointer.startswith("gitdir: "):
             return False
-        admin = (tree / pointer.removeprefix("gitdir:").strip()).resolve()
+        admin = (tree / pointer.removeprefix("gitdir: ")).resolve()
         common = (admin / (admin / "commondir").read_text().strip()).resolve()
         # Relative under `worktree.useRelativePaths`, and then relative to the
         # admin dir, not to this hook's cwd; an absolute one survives the join.

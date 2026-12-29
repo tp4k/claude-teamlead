@@ -936,21 +936,30 @@ def newest_gate(r: Run) -> tuple[int, int]:
         return 0, 0
 
 
+TRIAGE_VERDICTS = ("APPROVED", "APPROVED_WITH_NOTES", "NEEDS_REWORK",
+                   "NEEDS_DECISION", "STOP")
+
+
+def triage_verdict(path: Path) -> str:
+    """A finished triage's verdict; "" for a missing, cut-off or undecided one."""
+    found = verdict(path) if path.exists() else ""
+    return found if found in TRIAGE_VERDICTS else ""
+
+
 def replan_owed(r: Run) -> tuple[int, str]:
     """(gate, what) the newest gate still needs before its rework is coded.
 
     `triage`: its triage is missing or has no verdict, so a brief may be half of
-    one. The rest is the root-cause re-plan. `plan`: the planner has
-    not reported. `replan`: the user answered its scope
-    question. `ask`: that question is open. `line`: the report does not end in its
-    routing line. "": nothing is owed. Commits prove nothing here, since a
-    coordinator-fix moves HEAD too; an implementer report newer than the gate does.
+    one. The rest is the root-cause re-plan. `plan`: the planner has not reported.
+    `replan`: the user answered its scope question. `ask`: that question is open.
+    `line`: the report does not end in its routing line. "": nothing is owed.
+    Commits prove nothing here, since a coordinator-fix moves HEAD too; an
+    implementer report newer than the gate does.
     """
     k, started = newest_gate(r)
     coded = any(p.stat().st_mtime_ns > started
                 for p in r.run.glob("implementer-*.md"))
-    tri = r.run / f"triage-gate-r{k}.md"
-    decided = verdict(tri) if tri.exists() else ""
+    decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
     if k and not decided:
         return k, "" if coded else "triage"
     if not k or k % REPLAN_EVERY or decided != "NEEDS_REWORK":

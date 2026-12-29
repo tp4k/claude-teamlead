@@ -1246,7 +1246,7 @@ class Router:
                        "consume a code-rework round.")
 
     def archive_gate_briefs(self, g: int) -> Plan | None:
-        """Retire pending briefs from the superseded gate, preserving their text."""
+        """Retire the pending briefs of a gate whose triage is superseded or died."""
         started = as_int(self.gate_record(g).get("started_ns"))
         sent = as_dict(self.state.get("dispatch"))
         expects = [str(p) for p in sent.get("expects", [])]
@@ -1358,9 +1358,9 @@ class Router:
         tri = self.run / f"triage-gate-r{k}.md"
         if not tri.exists():
             return ""
-        tv = verdict(tri)
+        tv = run_state.triage_verdict(tri)
         if not tv:
-            raise Halt(f"{tri.name} has no `VERDICT:` line: decide the verdict "
+            raise Halt(f"{tri.name} has no valid `VERDICT:` line: decide the verdict "
                        "yourself and append it, then call again")
         return tv
 
@@ -1427,7 +1427,7 @@ class Router:
             return plan
         return self.gate_run(k + 1) if done else None
 
-    def gate_prompt(self, g: int, review: str, redo: bool) -> Spawn:
+    def gate_prompt(self, g: int, review: str, old: Path | None = None) -> Spawn:
         out = self.run / f"triage-gate-r{g}.md"
         rounds = self.reported_rounds()
         rows = "; ".join(
@@ -1446,9 +1446,9 @@ class Router:
             f"Output: write {out} and, on NEEDS_REWORK, the briefs above; return "
             "the two-line VERDICT block.",
         ]
-        if redo:
-            lines.insert(3, f"{out.name} already says NEEDS_REWORK but no rework "
-                         "brief exists: write the briefs now (or change the "
+        if old:
+            lines.insert(3, f"The earlier triage {old} says NEEDS_REWORK but wrote no "
+                         "rework brief: write the briefs now (or change the "
                          "verdict if there is nothing to rework).")
         return Spawn("teamlead:triage", "\n".join(lines), out)
 
@@ -1458,12 +1458,13 @@ class Router:
             raise Halt(self.cap_msg(deepest))
         review = str(self.gate_record(g).get("review") or
                      self.run / "codex-gate-package")
-        spawn = self.gate_prompt(g, review, True)
-        plan = Plan(step=f"triage (rework brief missing) — gate {g}")
-        plan.spawns.append(spawn)
+        # Out of the way, so that a redo which dies too is not taken for finished.
+        archive = self.run / "archive" / f"gate-r{g}-retry-{time.time_ns()}"
+        archive.mkdir(parents=True)
         tri = self.run / f"triage-gate-r{g}.md"
-        plan.spawns[0].expect = tri
-        plan.rewritten[str(tri)] = tri.stat().st_mtime_ns
+        old = tri.rename(archive / tri.name)
+        plan = Plan(step=f"triage (rework brief missing) — gate {g}")
+        plan.spawns.append(self.gate_prompt(g, review, old))
         return plan
 
     def gate_run(self, g: int) -> Plan:
@@ -1488,8 +1489,12 @@ class Router:
         else:
             return self.gate_start(g, pkg, log, seen, fresh=False)
         self.require_gate_complete(review)
+        # No triage of this gate has finished, so a brief of it is half of a dead one.
+        blocked = self.archive_gate_briefs(g)
+        if blocked is not None:
+            return blocked
         plan = Plan(step=f"triage — gate {g}")
-        spawn = self.gate_prompt(g, review, False)
+        spawn = self.gate_prompt(g, review)
         plan.spawns.append(spawn)
         if Path(review).name.startswith("opus-review-"):
             plan.cmds.append(("run", f"{self.script('fallback_review_tree.py')} "

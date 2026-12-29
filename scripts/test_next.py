@@ -2051,7 +2051,14 @@ def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
           "triage unfinished" in gap(w), gap(w))
     r = w.step("--redo")
     check("a gate triage without a verdict halts before its brief is coded",
-          r.code == 1 and "no `VERDICT:` line" in r.out and not r.kinds(), r.detail())
+          r.code == 1 and "no valid `VERDICT:` line" in r.out and not r.kinds(),
+          r.detail())
+    for cut in ("VERDICT: NEEDS_RE\n", "status: pending\n"):
+        w.put("triage-gate-r4.md", cut)
+        r = w.step("--redo")
+        check(f"{cut.strip()!r} is not a gate verdict",
+              r.code == 1 and not r.kinds() and "triage unfinished" in gap(w),
+              r.detail())
     w = interrupted("moved")
     w.commit("coordinator: a note")
     check("the spawn gate holds an implementer when the triage file is missing",
@@ -2059,10 +2066,51 @@ def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
     r = w.step("--redo")
     check("a missing gate triage is rerun although HEAD moved",
           r.kinds() == ["teamlead:triage"], r.detail())
+    w.rework_brief(1, 5)
     w.gate_triage(4, "NEEDS_REWORK")
     r = w.step()
     check("...and its rework is then re-planned", r.kinds() == ["teamlead:planner"],
           r.detail())
+
+
+def case_a_rerun_gate_triage_starts_without_old_briefs(tmp: Path) -> None:
+    w = World(tmp / "approved", streams=2, cap=75)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.rework_brief(1, 2)
+    w.step("--redo")
+    check("the brief of a dead gate triage is archived, not left to be coded",
+          not (w.run / "briefs" / "impl-ws1-r2.md").exists()
+          and len(list(w.run.glob("archive/gate-r1-*/impl-ws1-r2.md"))) == 1,
+          str(list(w.run.glob("archive/**/*"))))
+    w.gate_triage(1, "APPROVED")
+    r = w.step()
+    check("...so an approving rerun closes the run", r.kinds() == []
+          and "step: 11" in r.out, r.detail())
+
+    w = World(tmp / "redo", streams=2, cap=75)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK")
+    r = w.step()
+    check("a gate triage that wrote no brief is asked again, with its old text",
+          r.kinds() == ["teamlead:triage"] and "wrote no rework brief" in r.out
+          and len(list(w.run.glob("archive/gate-r1-*/triage-gate-r1.md"))) == 1,
+          r.detail())
+    w.rework_brief(1, 2)
+    r = w.step("--redo")
+    check("when that dies between two briefs, neither is coded and it runs again",
+          r.kinds() == ["teamlead:triage"], r.detail())
+    w.rework_brief(1, 2)
+    w.rework_brief(2, 2)
+    w.gate_triage(1, "NEEDS_REWORK")
+    r = w.step()
+    check("...and once finished, both streams are coded",
+          r.kinds() == ["teamlead:implementer"] * 2, r.detail())
 
 
 def case_no_gate_retry_past_an_open_scope_question(tmp: Path) -> None:
@@ -2845,6 +2893,7 @@ CASES = [
     case_the_replan_line_must_be_the_last,
     case_a_dead_gate_triage_is_rerun,
     case_a_half_written_gate_triage_authorizes_nothing,
+    case_a_rerun_gate_triage_starts_without_old_briefs,
     case_no_gate_retry_past_an_open_scope_question,
     case_no_gate_retry_under_a_replan,
     case_a_replan_owes_no_second_validation,

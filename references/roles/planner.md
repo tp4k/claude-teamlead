@@ -17,7 +17,7 @@ Assemble round-1 briefs from your workstream definitions, quoted specs, acceptan
 
 ## Tools
 
-You have Read, Grep, Glob, Bash (read-only: `ls`, `git log`, `which`), Write/Edit ONLY under `$RUN`. You do not write code, you do not touch the repo, you have no Skill tool and no other agents.
+You have Read, Grep, Glob, Bash (read-only: `ls`, `git log`, `which`), Write/Edit ONLY under `$RUN`. The one other write is `rm` of a brief in `$RUN/briefs/` that a mode below tells you to delete. You do not write code, you do not touch the repo, you have no Skill tool and no other agents.
 
 ## Inputs
 

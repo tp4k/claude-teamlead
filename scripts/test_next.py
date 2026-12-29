@@ -2230,8 +2230,12 @@ def case_a_failed_verification_is_no_gate_rework(tmp: Path) -> None:
 
 
 def case_stream_rework_outlives_a_missing_gate_triage(tmp: Path) -> None:
-    for kind, agent in (("impl", "teamlead:implementer"), ("docs", "teamlead:writer")):
-        w = World(tmp / kind, cap=75)
+    agents = {"impl": "teamlead:implementer", "docs": "teamlead:writer"}
+    for n, (kind, said) in enumerate(
+            (kind, said) for kind in agents for said in (
+                "NEEDS_REWORK", "NEEDS_REWORK — fix the tests", "NEEDS_DECISION")):
+        agent = agents[kind]
+        w = World(tmp / str(n), cap=75)
         all_approved(w)
         w.step()
         (w.run / "triage-r1.md").unlink()
@@ -2240,17 +2244,31 @@ def case_stream_rework_outlives_a_missing_gate_triage(tmp: Path) -> None:
         w.gate_round(1, 2)
         w.step()
         w.reviews(1, 2)
-        w.triage(1, 2, "NEEDS_REWORK")
+        w.triage(1, 2, said)
         name = "impl-ws1-r3.md" if kind == "impl" else "docs-ws1-r2.md"
         w.put(f"briefs/{name}", "# rework\n")
         for _ in range(2):
             r = w.step("--redo")
-            check(f"a stream triage's {kind} brief is worked on, not archived",
+            check(f"a stream's {said}: its {kind} brief is worked on, not archived",
                   r.kinds() == [agent] and (w.run / "briefs" / name).exists(),
                   r.detail())
         if kind == "impl":
             check("...and the spawn gate lets its implementer start",
                   run_state.replan_gap(run_state.Run(w.run)) is None, "")
+
+
+def case_a_gate_brief_after_an_older_stream_decision_is_the_gates(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    w.triage(1, 1, "NEEDS_DECISION", "recommended: keep half-up")
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.rework_brief(1, 2)
+    r = w.step("--redo")
+    check("a dead gate triage's brief is not taken for an older stream decision's",
+          r.kinds() == ["teamlead:triage"]
+          and not (w.run / "briefs" / "impl-ws1-r2.md").exists(), r.detail())
 
 
 def case_a_docs_only_gate_is_not_replanned_for_a_failed_verification(
@@ -3304,6 +3322,7 @@ CASES = [
     case_a_workstream_can_hand_all_its_findings_over,
     case_a_failed_verification_is_no_gate_rework,
     case_stream_rework_outlives_a_missing_gate_triage,
+    case_a_gate_brief_after_an_older_stream_decision_is_the_gates,
     case_a_docs_only_gate_is_not_replanned_for_a_failed_verification,
     case_verifier_rework_does_not_stand_in_for_the_gates,
     case_a_blank_rework_cause_is_still_dispatched,

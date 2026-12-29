@@ -990,14 +990,19 @@ def router_written(brief: Path) -> bool:
         ROUTER_BRIEF.match(brief.read_text(errors="replace")))
 
 
-def gate_rework(r: Run, ws: int, rnd: int) -> bool:
+def gate_rework(r: Run, ws: int, rnd: int, started: int) -> bool:
     """Whether code round `rnd` is a gate's, not next.py's or the stream triage's.
 
-    A stream triage's NEEDS_REWORK is code unless the round has a docs brief.
+    A stream triage's NEEDS_REWORK is code unless the round has a docs brief. Its
+    NEEDS_DECISION can need none, so an older one than the gate wrote no brief.
+    shortcut: a newer one without a brief claims the gate's next brief, which then
+    skips that re-plan; record the brief's writer if that turns up in real runs.
     """
     tri = r.phase_file("triage", ws, rnd - 1)
+    said = verdict(tri) if tri else ""
     docs = r.run / "briefs" / f"docs-ws{ws}-r{rnd - 1}.md"
-    stream = (tri is not None and triage_verdict(tri) == "NEEDS_REWORK"
+    stream = (tri is not None and (said == "NEEDS_REWORK" or (
+                  said == "NEEDS_DECISION" and tri.stat().st_mtime_ns > started))
               and not docs.exists()
               and not (r.run / f"docs-fix-ws{ws}-r{rnd - 1}.md").exists())
     return not stream and not router_written(r.brief(ws, rnd))
@@ -1010,7 +1015,7 @@ def stream_docs(r: Run, ws: int, rnd: int, started: int) -> bool:
     """
     tri = r.phase_file("triage", ws, rnd)
     return (tri is not None and tri.stat().st_mtime_ns > started
-            and triage_verdict(tri) in ("NEEDS_REWORK", "NEEDS_DECISION")
+            and verdict(tri) in ("NEEDS_REWORK", "NEEDS_DECISION")
             and not (r.run / f"docs-fix-ws{ws}-r{rnd}.md").exists())
 
 
@@ -1029,12 +1034,12 @@ def replan_owed(r: Run) -> tuple[int, str]:
     k, started = newest_gate(r)
     coded = any(
         (rep := r.report(ws, rnd)) is not None and rep.stat().st_mtime_ns > started
-        and gate_rework(r, ws, rnd)
+        and gate_rework(r, ws, rnd, started)
         for ws in r.roster for rnd in range(1, r.round_of(ws) + 1))
     decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
     pending = [(ws, r.round_of(ws)) for ws in r.roster
                if r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None]
-    from_gate = any(gate_rework(r, ws, rnd) for ws, rnd in pending)
+    from_gate = any(gate_rework(r, ws, rnd, started) for ws, rnd in pending)
     if k and not decided:
         return k, "" if coded or (pending and not from_gate) else "triage"
     out = r.run / f"gate-replan-r{k}.md"

@@ -10,7 +10,8 @@ steps, because the coordinator was faithfully following a skill that had none.
 
 So the cases are directory layouts: a lone copy is fine, a second copy with the
 same plugin name is refused, a *differently*-named plugin beside it is not, and
-kickoff (`new_run.py`) creates nothing while the ambiguity stands.
+kickoff (`new_run.py`) creates nothing while the ambiguity stands. A copy the
+session was given with `--plugin-dir` is not ambiguous, so kickoff accepts it.
 """
 from __future__ import annotations
 
@@ -119,7 +120,7 @@ def case_new_run_refuses(tmp: Path) -> None:
     # holding another plugin by the same name as ours.
     ours = json.loads((HERE.parent / ".claude-plugin" / "plugin.json").read_text())
     mkplugin(skills / "shadow", name=ours["name"])
-    env = dict(os.environ, TEAMLEAD_HOME=str(home),
+    env = dict(os.environ, TEAMLEAD_HOME=str(home), CLAUDE_PID="",
                TEAMLEAD_PLUGIN_SEARCH_DIRS=str(skills))
     r = subprocess.run([sys.executable, str(HERE / "new_run.py"), str(repo), "x"],
                        capture_output=True, text=True, env=env, check=False)
@@ -130,6 +131,45 @@ def case_new_run_refuses(tmp: Path) -> None:
     check("new_run.py exits 3 and creates no run while a copy shadows it", ok,
           f"exit={r.returncode} made={made}\n      out={r.stdout.strip()!r}"
           f"\n      err={r.stderr.strip()[:300]!r}")
+
+
+def case_flag_must_name_this_copy(tmp: Path) -> None:
+    root = tmp / "my branch"
+    rows = [
+        (f"claude --plugin-dir {root}", True),
+        (f"claude -p --plugin-dir={root}/ --model opus", True),
+        (f"claude --plugin-dir /other --plugin-dir {root}", True),
+        (f"claude --plugin-dir {root}-old", False),
+        (f"claude --plugin-dir {root}/sub", False),
+        (f"claude --add-dir {root}", False),
+        ("claude", False),
+        ("", False),
+    ]
+    wrong = [c for c, want in rows if plugin_copies.named_by_flag(root, c) != want]
+    check("only --plugin-dir with exactly this copy's path counts", not wrong,
+          f"wrong={wrong}")
+
+
+def case_new_run_accepts_plugin_dir(tmp: Path) -> None:
+    """Kickoff must accept the way to test a branch that its own refusal advises."""
+    ours = json.loads((HERE.parent / ".claude-plugin" / "plugin.json").read_text())
+    mkplugin(tmp / "skills" / "shadow", name=ours["name"])
+    repo = tmp / "repo"
+    repo.mkdir()
+    exits = {}
+    for flag, path in (("--plugin-dir", HERE.parent), ("--add-dir", HERE.parent)):
+        # Stands in for the `claude` process: only its command line is read.
+        session = subprocess.Popen([sys.executable, "-c", "input()", flag, str(path)],
+                                   stdin=subprocess.PIPE)
+        env = dict(os.environ, TEAMLEAD_HOME=str(tmp / "home"),
+                   TEAMLEAD_PLUGIN_SEARCH_DIRS=str(tmp / "skills"),
+                   CLAUDE_PID=str(session.pid))
+        r = subprocess.run([sys.executable, str(HERE / "new_run.py"), str(repo), "x"],
+                           capture_output=True, text=True, env=env, check=False)
+        session.communicate(b"\n")
+        exits[flag] = (r.returncode, "RUN_DIR=" in r.stdout)
+    check("new_run.py starts beside an installed copy only when --plugin-dir names it",
+          exits == {"--plugin-dir": (0, True), "--add-dir": (3, False)}, f"{exits}")
 
 
 def case_new_run_proceeds_alone(tmp: Path) -> None:

@@ -1958,10 +1958,21 @@ def case_a_replan_asks_only_about_agreed_scope(tmp: Path) -> None:
     r = w.step()
     check("a second question is not taken as answered by the first answer",
           r.code == 1 and "replan 4:" in r.out and not r.kinds(), r.detail())
-    replan.write_text("Dropped X.\n\nSCOPE_CHANGE: no\n")
+    w.put("questions.md", w.read("questions.md") + "replan 4: drop Y too\n")
+    w.put("report-history/gate-r3-redo-1/triage-gate-r3.md", "```decision-records\n"
+          '[{"id": "keep-x", "revision": 1, "action": "fix", "reason": "agreed", '
+          '"evidence": "spec"}]\n```\n')
     r = w.step()
-    check("the settled re-plan continues to the implementer",
-          r.kinds() == ["teamlead:implementer"], r.detail())
+    check("...the second answer goes back to the planner, with every live decision",
+          r.kinds() == ["teamlead:planner"]
+          and f"Current decisions: {w.run}/current-decisions.md" in r.out
+          and "keep-x r1: fix" in w.read("current-decisions.md"), r.detail())
+    replan.write_text("Dropped both.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("the settled re-plan continues to the implementer, who gets both answers",
+          r.kinds() == ["teamlead:implementer"]
+          and "- replan 4: drop X\n- replan 4: drop Y too\n"
+          in w.read("briefs/current-ws1-r5.md"), r.detail())
 
 
 def case_a_stray_commit_skips_no_replan(tmp: Path) -> None:

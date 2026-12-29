@@ -963,15 +963,18 @@ def triage_verdict(path: Path) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
-def replan_answers(questions: str) -> dict[int, str]:
-    """The user's scope answers by gate, each as its whole `replan <K>:` line."""
-    return {int(k): line for line, k in re.findall(
-        r"^(replan (\d+): *\S.*)$", given_answers(questions), re.M)}
+def replan_answers(questions: str) -> list[tuple[int, str]]:
+    """The user's scope answers, oldest first: the gate and the `replan <K>:` line.
+
+    One gate can have several, since its re-plan may ask again.
+    """
+    return [(int(k), line) for line, k in re.findall(
+        r"^(replan (\d+): *\S.*)$", given_answers(questions), re.M)]
 
 
 def replan_answered(r: Run, k: int) -> bool:
     """Whether the user answered the scope question of gate K's re-plan."""
-    return k in replan_answers(r.text("questions.md"))
+    return any(g == k for g, _ in replan_answers(r.text("questions.md")))
 
 
 def replan_owed(r: Run) -> tuple[int, str]:

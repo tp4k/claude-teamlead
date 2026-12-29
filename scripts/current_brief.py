@@ -143,8 +143,8 @@ def write(run: Path, ws: int, rnd: int) -> Path:
     if answers:
         text += ("\n## Scope answers\n\nThe user changed the agreed scope during the "
                  "run. Each answer overrides every earlier text it replaces, "
-                 "inherited sections included; the highest gate wins.\n\n"
-                 + "".join(f"- {answers[k]}\n" for k in sorted(answers)))
+                 "inherited sections included; where two conflict, the later "
+                 "line wins.\n\n" + "".join(f"- {line}\n" for _, line in answers))
     text += "\n## Current review decisions\n\n" + decision_text(run)
     target = run / "briefs" / f"current-ws{ws}-r{rnd}.md"
     target.write_text(text)

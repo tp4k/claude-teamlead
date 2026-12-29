@@ -1458,6 +1458,7 @@ class Router:
             f"Inputs: {self.run}/triage-gate-r*.md (newest: {tri.name}), "
             f"{self.run}/plan.md, {self.run}/questions.md for every "
             f"answer{asked}.",
+            f"Current decisions: {current_brief.write_decisions(self.run)}.",
             f"Pending rework briefs to rewrite: "
             f"{', '.join(pending) or 'none left'}.",
             "Briefs you may add, one per other workstream: "
@@ -1517,7 +1518,7 @@ class Router:
         ]
         answers = run_state.replan_answers(self.r.text("questions.md"))
         if answers:
-            named = ", ".join(f"`replan {k}:`" for k in sorted(answers))
+            named = ", ".join(f"`replan {k}:`" for k in sorted({g for g, _ in answers}))
             lines.insert(-1, f"The user changed the scope during this run: {named} in "
                          f"{self.run}/questions.md. A brief inherits its constraint "
                          "sections from older ones, so give each brief a complete "

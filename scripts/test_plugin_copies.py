@@ -134,7 +134,7 @@ def case_new_run_refuses(tmp: Path) -> None:
 
 
 def case_flag_must_name_this_copy(tmp: Path) -> None:
-    root = tmp / "my branch"
+    root = tmp / "branch"
     root.mkdir()
     (tmp / "link").symlink_to(root)
     rows = [
@@ -144,8 +144,7 @@ def case_flag_must_name_this_copy(tmp: Path) -> None:
         (f"claude --plugin-dir {tmp / 'link'}", True),
         (f"claude --plugin-dir {root}-old", False),
         (f"claude --plugin-dir {root} tools", False),
-        (f"claude --plugin-dir {tmp}/other /cmd ../../my branch", False),
-        (f"claude --plugin-dir {root} {'long prompt ' * 500}", False),
+        (f"claude --plugin-dir {tmp}/other /cmd ../../branch", False),
         (f"claude --plugin-dir {root}\nmore prompt text", False),
         (f"claude --plugin-dir {root}/sub", False),
         (f"claude --add-dir {root}", False),

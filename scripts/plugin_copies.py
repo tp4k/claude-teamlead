@@ -98,13 +98,13 @@ def session_command() -> str:
 def named_by_flag(root: Path, command: str) -> bool:
     """Whether `command` passes `root` itself to --plugin-dir, as an absolute path.
 
-    `ps` drops quoting, so a path is only sure to have ended at the next flag or
-    at the end of the line. Anything else, or a relative path, is not accepted.
+    `ps` drops quoting, so a path with a space reads like a path and a prompt.
+    Only an absolute path without one, followed by a flag or nothing, is accepted.
     """
     # shortcut: a prompt quoting the flag with this copy's path also matches; read
     # argv natively if that ever hides a stale copy.
-    given = re.findall(r"--plugin-dir[ =](/.*?)(?= +-|$)", command)
-    return any(os.path.exists(p) and os.path.samefile(p, root) for p in given)
+    given = re.findall(r"--plugin-dir[ =](/\S*)(?= +-|$)", command)
+    return any(os.path.realpath(p) == os.path.realpath(root) for p in given)
 
 
 def refusal(root: Path, copies: list[Path]) -> str:

@@ -98,9 +98,10 @@ def session_command() -> str:
 def named_by_flag(root: Path, command: str) -> bool:
     """Whether `command` passes `root` itself to --plugin-dir, as an absolute path.
 
-    `ps` drops the quoting, so the path is matched whole rather than split out. A
-    relative path cannot be matched, and the check then refuses as before.
+    A relative path cannot be matched, and the check then refuses as before.
     """
+    # shortcut: `ps` drops quoting, so a prompt quoting the flag with this copy's
+    # path also matches; read argv natively if that ever hides a stale copy.
     return re.search(rf"--plugin-dir[ =]{re.escape(str(root))}/?(?=\s|$)",
                      command) is not None
 

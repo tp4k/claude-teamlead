@@ -21,7 +21,8 @@ is not a shell — a `${...}` in one arrives literally. So the coordinator gets 
 resolved path here, in the call it already makes, rather than guessing at one.
 
 It refuses (exit 3, nothing created) when another copy of this plugin is
-installed beside it — see plugin_copies.py.
+installed beside it, unless the session was given this one with `--plugin-dir` —
+see plugin_copies.py.
 """
 import os
 import re

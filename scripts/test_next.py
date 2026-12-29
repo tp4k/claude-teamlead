@@ -2083,6 +2083,31 @@ def case_a_refused_retry_forgets_no_running_implementer(tmp: Path) -> None:
           not r.kinds() and "implementer-ws2-r2.md" in r.out, r.detail())
 
 
+def case_an_answer_can_leave_nothing_to_code(tmp: Path) -> None:
+    for name, answer in (("answered", "\n## Answers\nreplan 4: X is dropped\n"),
+                         ("unanswered", "")):
+        w = World(tmp / name, cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 4)
+        if answer:
+            w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
+            w.put("questions.md", w.read("questions.md") + answer)
+            w.step()
+        (w.run / "briefs" / "impl-ws1-r5.md").unlink()
+        w.put("gate-replan-r4.md", "Nothing left.\n\nSCOPE_CHANGE: no\n")
+        r = w.step()
+        if answer:
+            check("a scope answer that settles every finding leads to the next gate",
+                  not r.kinds() and "Codex gate 5" in r.out, r.detail())
+            w.codex_review(5)
+            r = w.step()
+            check("...whose triage follows as usual", r.kinds() == ["teamlead:triage"]
+                  and "Gate: 5." in r.out, r.detail())
+        else:
+            check("a planner that loses the briefs without an answer skips nothing",
+                  r.kinds() == ["teamlead:triage"] and "gate 4" in r.out, r.detail())
+
+
 def case_a_brief_the_planner_added_is_coded_too(tmp: Path) -> None:
     w = World(tmp, streams=2, cap=75)
     all_approved(w)
@@ -3071,6 +3096,7 @@ CASES = [
     case_a_retry_restores_the_triage_of_an_unfinished_redo,
     case_no_gate_retry_over_unverified_rework,
     case_a_refused_retry_forgets_no_running_implementer,
+    case_an_answer_can_leave_nothing_to_code,
     case_a_brief_the_planner_added_is_coded_too,
     case_a_dead_gate_triage_reopens_no_docs_fix,
     case_the_replan_line_must_be_the_last,

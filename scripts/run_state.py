@@ -963,6 +963,12 @@ def triage_verdict(path: Path) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
+def replan_answered(r: Run, k: int) -> bool:
+    """Whether the user answered the scope question of gate K's re-plan."""
+    return bool(re.search(rf"^replan {k}: *\S", given_answers(r.text("questions.md")),
+                          re.M))
+
+
 def replan_owed(r: Run) -> tuple[int, str]:
     """(gate, what) the newest gate still needs before its rework is coded.
 
@@ -994,7 +1000,7 @@ def replan_owed(r: Run) -> tuple[int, str]:
     if last != "SCOPE_CHANGE: yes":
         return k, "line"
     asked = r.run / "questions.md"
-    answered = (re.search(rf"^replan {k}: *\S", given_answers(r.text(asked.name)), re.M)
+    answered = (replan_answered(r, k)
                 and asked.stat().st_mtime_ns > out.stat().st_mtime_ns)
     return k, "replan" if answered else "ask"
 

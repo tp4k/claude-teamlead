@@ -1372,6 +1372,10 @@ class Router:
                     return plan
                 if tv == "NEEDS_DECISION":
                     return self.close()
+                # The user's scope answer left nothing to code: review again under it.
+                if ((self.run / f"gate-replan-r{k}.md").exists()
+                        and run_state.replan_answered(self.r, k)):
+                    return self.gate_run(k + 1)
                 if tv == "NEEDS_REWORK":
                     return self.gate_triage_redo(k)
         return self.gate_run(k + 1)

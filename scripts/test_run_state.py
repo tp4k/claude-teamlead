@@ -290,8 +290,23 @@ def case_open_design_rows_are_asked(tmp: Path) -> None:
            mkrun(tmp / "a", files), "6", "OPEN row", 1)
     expect("their `design:` answer is folded into the plan", mkrun(
         tmp / "b", files | {"questions.md": "No open questions.\n\n## Answers\n"
-                                            "design: keep one queue\n"}),
-        "6b", "design: keep one queue", 0)
+                                            "design: OPEN 1 — keep one queue\n"
+                                            "design: OPEN C2 — cap it at 50\n"}),
+        "6b", "design: OPEN C2 — cap it at 50", 0)
+    expect("one card may settle several rows", mkrun(
+        tmp / "d", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: OPEN 1, C2 — keep one queue\n"}),
+        "6b", "design: OPEN 1, C2", 0)
+    expect("a first batch of cards leaves the other OPEN row owed", mkrun(
+        tmp / "e", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: OPEN 1 — keep one queue\n"
+                                            "design: OPEN 1 — keep one queue\n"}),
+        "6", "still unanswered (1)", 1)
+    expect("a CONFIRMED finding's answer settles no OPEN row", mkrun(
+        tmp / "f", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: open the queue lazily\n"
+                                            "design: finding 4, keep it\n"}),
+        "6", "still unanswered (2)", 1)
     auto = json.loads(config()) | {"autopilot": True}
     expect("autopilot decides them itself, and says so", mkrun(
         tmp / "c", files | {"config.json": json.dumps(auto)}),

@@ -618,15 +618,17 @@ def plan_written_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
 
 
 def open_design_rows(r: Run, q: str) -> int:
-    """OPEN design findings the user was never asked about, else 0.
+    """How many OPEN design findings no answer names yet.
 
-    Any `design:` answer counts as asked: how many cards a coordinator made of
-    several findings is its own call, and the human-plan writer catches the rest.
+    Cards go out four at a time, so a resume can land between two calls, and a
+    CONFIRMED finding's card writes a `design:` line too. Only a line naming the
+    finding's row settles it: `design: OPEN 3, C5 — <choice>`.
     """
-    if re.search(r"^design:", q, re.M):
-        return 0
     counts = re.findall(r"OPEN\s+(\d+)", r.text("plan-triage.md"))
-    return int(counts[-1]) if counts else 0
+    lines = re.findall(r"^design: OPEN\s+([\w, ]+?)\s*(?:—|$)",
+                       q.partition("## Answers")[2], re.M)
+    settled = {row for ln in lines for row in re.findall(r"\w+", ln)}
+    return max(0, int(counts[-1]) - len(settled)) if counts else 0
 
 
 def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
@@ -644,8 +646,9 @@ def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
         owed.append("one card per CONFIRMED design choice, then one per question "
                     "in questions.md")
     if rows := open_design_rows(r, q):
-        owed.append(f"one card per OPEN row of plan-triage.md ({rows}), each choice "
-                    "appended to questions.md's ## Answers as a `design:` line")
+        owed.append("one card per OPEN row of plan-triage.md still unanswered "
+                    f"({rows}), each choice appended to questions.md's ## Answers as "
+                    "`design: OPEN <row> — <choice>`")
     cut = scope_cut(r) if ask_cut else ""
     chosen = next((ln for ln in q.splitlines() if ln.startswith("scope:")), "")
     if cut and not chosen:
@@ -819,10 +822,10 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
     late_cut = keep_pass_two_cut(r)
     logged = cut_row(scope_cut(r)) in r.text("decisions-log.md")
     if autopilot(r) and open_design_rows(r, q):
-        return (6, "OPEN design findings undecided", "autopilot: for each OPEN row of "
-                "plan-triage.md write its options and take the one you recommend. "
-                "Append each choice to questions.md's ## Answers as a `design:` line",
-                False)
+        return (6, "OPEN design findings undecided", "autopilot: for each unanswered "
+                "OPEN row of plan-triage.md write its options and take the one you "
+                "recommend. Append each choice to questions.md's ## Answers as "
+                "`design: OPEN <row> — <choice>`", False)
     asked = "" if autopilot(r) else relay_owed(r, q, not (late_cut or logged))
     if asked:
         return (6, "user relay outstanding", "send the ONE relay turn: plan summary "

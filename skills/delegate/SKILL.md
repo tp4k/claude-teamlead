@@ -142,7 +142,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
 6a. Append ## Answers to questions.md when answers arrive.
     Record n. <chosen option, verbatim> or n. recommendation accepted.
     A note may follow recommendation accepted after an em dash; nothing may precede it.
-    Record design: <choice, verbatim> for each design card, also when go accepted it: 6b folds that text.
+    Record design: <choice, verbatim> for each design card, also when go accepted it: 6b folds that text. For an OPEN finding write design: OPEN <its row in plan-triage.md> — <choice>, also when a numbered question asked it.
     After the scope answer, append scope: <letter> — <option, verbatim>.
     These records support compaction and run_state.py.
 6b. Incorporate changed answers, CONFIRMED design findings, the scope decision, and the validator's

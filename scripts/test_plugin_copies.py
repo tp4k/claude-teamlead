@@ -135,11 +135,16 @@ def case_new_run_refuses(tmp: Path) -> None:
 
 def case_flag_must_name_this_copy(tmp: Path) -> None:
     root = tmp / "my branch"
+    root.mkdir()
+    (tmp / "link").symlink_to(root)
     rows = [
         (f"claude --plugin-dir {root}", True),
         (f"claude -p --plugin-dir={root}/ --model opus", True),
         (f"claude --plugin-dir /other --plugin-dir {root}", True),
+        (f"claude --plugin-dir {tmp / 'link'}", True),
         (f"claude --plugin-dir {root}-old", False),
+        (f"claude --plugin-dir {root} tools", False),
+        (f"claude --plugin-dir {root}\nmore prompt text", False),
         (f"claude --plugin-dir {root}/sub", False),
         (f"claude --add-dir {root}", False),
         ("claude", False),

@@ -1023,8 +1023,9 @@ def build_prompt(ctx: dict) -> str:
         "search the change and the code it touches for the same mistake: sibling "
         "branches, the other callers, parallel implementations, the create, update "
         "and retry paths. List every location that has it in that row's claim, but "
-        "give locations this change broke and untouched pre-existing ones separate "
-        "rows, because they get different verdicts. Say in `## Verified for this "
+        "only locations that deserve the same verdict share a row: what this change "
+        "broke or exposed, older defects in a part it rewrote, and older defects it "
+        "did not touch are three separate rows. Say in `## Verified for this "
         "review` which siblings you checked and found sound."
     )
     add(

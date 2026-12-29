@@ -27,6 +27,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from run_state import Run, plan_next, spawn_gap
+
 RUN_STATE = Path(__file__).resolve().parent / "run_state.py"
 
 TASK = "Apply stacked coupons in a fixed order.\n\nflags: none\n"
@@ -163,19 +165,203 @@ def case_answered_without_validation(tmp: Path) -> None:
            "4a", "VALIDATOR", 0)
 
 
-def case_reported_validator_before_human_plan(tmp: Path) -> None:
-    """The run that hit the spawn gate: pause, no questions, plan-human.md landed.
-    Its next step is the validator at 4a, which runs beside the human-readable
-    plan's writer, so the writer's own gap is still reported first."""
+def case_human_plan_comes_last(tmp: Path) -> None:
+    """The first plan a user reads must already hold their answers, so its
+    writer is owed only after validation, the relay and the Fix round."""
     files: dict[str, str | None] = {
              "config.json": config(humanReadablePlan="pause"), "task.md": TASK,
              "plan.md": PLAN,
              "questions.md": "# Open questions\n\nNo open questions.\n"}
-    expect("pause and no plan-human.md → step 4, writer — or wait if running",
-           mkrun(tmp / "a", files), "4", "already running", 0)
-    expect("pause, plan-human.md written, nothing to ask → step 4a, validator",
-           mkrun(tmp / "b", files | {"plan-human.md": "# The plan\n"}),
+    expect("no plan-human.md yet → the validator first", mkrun(tmp / "a", files),
            "4a", "VALIDATOR", 0)
+    expect("no plan-human.md yet → questions first", mkrun(tmp / "b", files | {
+        "questions.md": QUESTIONS, "plan-validation.md": VALID}), "6", "relay", 1)
+    expect("no plan-human.md yet → the Fix round first", mkrun(tmp / "c", files | {
+        "plan-validation.md": VALID,
+        "plan-triage.md": "CONFIRMED 1 · WRONG 0 · SETTLED 0 · OPEN 0\n"}),
+        "6b", "CONFIRMED", 0)
+    expect("everything settled → step 6d, writer — or wait if running",
+           mkrun(tmp / "d", files | {"plan-validation.md": VALID}),
+           "6d", "already running", 0)
+    done = files | {"plan-validation.md": VALID, "plan-human.md": "# The plan\n"}
+    expect("pause: written but not approved → still the user's turn",
+           mkrun(tmp / "e", done), "6d", "approval outstanding", 1)
+    r = state(mkrun(tmp / "f", done | {
+        "questions.md": "No open questions.\n\n## Answers\nplan: approved\n"}))
+    check("pause: approved → planning is over", "step: 6d" not in r.stdout, r.stdout)
+    r = state(mkrun(tmp / "g", done | {"config.json": config(
+        humanReadablePlan="generate")}))
+    check("generate: written → planning is over", "step: 6d" not in r.stdout, r.stdout)
+
+
+def case_late_decisions(tmp: Path) -> None:
+    """A question found at 6d comes after answers and a Fix log already exist, so
+    neither may hide that it is unanswered, or answered and not in the plan."""
+    late = "plan-human-questions.md"
+    batch = "1. Keep old rows?\n   a) yes\n   b) no\n   recommended: a\n"
+    files: dict[str, str | None] = {
+        "config.json": config(humanReadablePlan="pause"), "task.md": TASK,
+        "plan.md": PLAN + "\n## Fix log\nx → y\nPLAN_FIXED fixed=1 new_paths=no\n",
+        "questions.md": ANSWERED, "plan-validation.md": VALID, late: batch}
+    run = mkrun(tmp / "a", files)
+    expect("unanswered → ask", run, "6d", "undecided questions", 1)
+    expect("…but only what has no `late:` line yet", run, "6d", "skip any", 1)
+    (run / late).write_text(batch + "state: answered\n")
+    expect("answered → a second Fix round despite the Fix log", run, "6b",
+           "late decisions", 0)
+    # The planner died after its first edit: plan.md is newer, nothing is finished.
+    rewrite_after(run / "plan.md", run / late)
+    expect("…and still owed after an interrupted one", run, "6b", "late decisions", 0)
+    # The round finished and added a path, but `state: folded` was never recorded.
+    done = (run / "plan.md").read_text()
+    (run / "plan.md").write_text(done.replace("new_paths=no", "new_paths=yes"))
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("…whose rerun must keep the unchecked paths", run, "6b",
+           "must say new_paths=yes", 0)
+    (run / "plan.md").write_text(done)
+    (run / late).write_text(batch + "state: answered\nstate: folded\n")
+    expect("folded → the writer again", run, "6d", "writer", 0)
+    (run / "plan-human.md").write_text("# The plan\n")
+    expect("…even when an earlier plan-human.md exists", run, "6d", "outdated", 0)
+    (run / late).write_text(batch + "state: folded\nstate: done\n")
+    rewrite_after(run / late, run / "plan-human.md")
+    expect("done → approval, though plan-human.md did not have to change", run,
+           "6d", "approval outstanding", 1)
+    (run / late).write_text("Drop the CSV export.\nstate: answered\n")
+    expect("a change asked for at the hold → Fix round", run, "6b", "late", 0)
+    auto = json.loads(config()) | {"autopilot": True}
+    expect("autopilot settles them itself", mkrun(tmp / "b", files | {
+        "config.json": json.dumps(auto)}), "6d", "take the recommendations", 0)
+    off = mkrun(tmp / "c", files | {"config.json": config(),
+                                    late: batch + "state: folded\n",
+                                    "briefs/impl-ws1-r1.md": BRIEF})
+    expect("human plan off: folded is enough", off, "7", "implementer", 0)
+
+
+def case_pass_two_findings_come_before_the_human_plan(tmp: Path) -> None:
+    fixed = PLAN + "\n## Fix log\nx → y\nPLAN_FIXED fixed=1 new_paths=yes\n"
+    files: dict[str, str | None] = {
+        "config.json": config(humanReadablePlan="pause"), "task.md": TASK,
+        "plan.md": fixed, "questions.md": ANSWERED, "plan-validation.md": NEEDS_FIX}
+    run = mkrun(tmp / "a", files)
+    rewrite_after(run / "plan-validation.md", run / "plan.md")
+    expect("pass 2 found errors → Fix round before the writer", run, "6c",
+           "Fix mode", 0)
+    # That round is cut off halfway: plan.md is newer and has a Fix log already.
+    (run / "plan.md").write_text(PLAN + "\n## Fix log\nx → y\nPLAN_FIXING\n")
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("…and still owed, new paths included, once interrupted", run, "6c",
+           "must say new_paths=yes", 0)
+    (run / "plan.md").write_text(fixed)
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("…and its new paths are validated before the writer", run, "6c",
+           "PLAN VALIDATOR", 0)
+    # The user took a cut, reversed it at the hold, and a later round is cut off.
+    reversed_ = ANSWERED + "scope: B — drop CSV\nlate: keep CSV; replaces scope B\n"
+    (run / "questions.md").write_text(reversed_)
+    (run / "plan.md").write_text(PLAN + "\n## Fix log\nscope: chose B → dropped\n"
+                                 "PLAN_FIXING\n")
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("a replayed scope choice brings the decision that replaced it", run, "6b",
+           "`late:` lines", 0)
+    # The planner's own spawn logs the cut, with no resume in between.
+    run = mkrun(tmp / "spawn", files | {"plan-validation.md": SCOPE_CUT})
+    rewrite_after(run / "plan-validation.md", run / "plan.md")
+    spawn_gap(Run(run), "planner")
+    (run / "plan.md").write_text(fixed.replace("new_paths=yes", "new_paths=no"))
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("a cut is logged before the next planner starts", run, "6d", "writer", 0)
+    # Pass 2 named a cut, which is logged; a late Fix round then touches plan.md.
+    run = mkrun(tmp / "b", files | {"plan-validation.md": SCOPE_CUT})
+    rewrite_after(run / "plan-validation.md", run / "plan.md")
+    expect("a cut pass 2 named → the writer, not the relay", run, "6d", "writer", 0)
+    (run / "plan.md").write_text(fixed.replace("new_paths=yes", "new_paths=no"))
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("…and a later Fix round does not reopen it", run, "6d", "writer", 0)
+
+
+def case_open_design_rows_are_asked(tmp: Path) -> None:
+    files: dict[str, str | None] = {
+        "config.json": config(), "task.md": TASK, "plan.md": PLAN,
+        "plan-validation.md": VALID,
+        "plan-triage.md": "CONFIRMED 0 · WRONG 0 · SETTLED 0 · OPEN 2\n",
+        "questions.md": "# Open questions\n\nNo open questions.\n"}
+    expect("OPEN design rows → step 6, even with no planner question",
+           mkrun(tmp / "a", files), "6", "OPEN row", 1)
+    expect("their `design:` answer is folded into the plan", mkrun(
+        tmp / "b", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: OPEN 1 — keep one queue\n"
+                                            "design: OPEN C2 — cap it at 50\n"}),
+        "6b", "design: OPEN C2 — cap it at 50", 0)
+    expect("one card may settle several rows", mkrun(
+        tmp / "d", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: OPEN 1, C2 — keep one queue\n"}),
+        "6b", "design: OPEN 1, C2", 0)
+    expect("a first batch of cards leaves the other OPEN row owed", mkrun(
+        tmp / "e", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: OPEN 1 — keep one queue\n"
+                                            "design: OPEN 1 — keep one queue\n"}),
+        "6", "still unanswered (1)", 1)
+    expect("…and so does one that never reached the numbered questions", mkrun(
+        tmp / "i", files | {"questions.md": "# Open questions\n\n1. Round up?\n"
+                                            "2. Keep it?\n\n## Answers\n"
+                                            "design: OPEN 1, C2 — keep one queue\n"
+                                            "1. recommendation accepted\n"}),
+        "6", "four cards at most, the rest on the next turn) — one card per question "
+             "of questions.md still unanswered (2)", 1)
+    asked = "# Open questions\n\n1. Round up?\n2. Keep it?\n\n## Answers\n"
+    expect("a blank answer, or one outside ## Answers, settles nothing", mkrun(
+        tmp / "j", files | {"questions.md": asked + "1. \n2.\n\n## Notes\n1. see spec\n"
+                                            "design: OPEN 1, C2 — an example\n"}),
+        "6", "still unanswered (1, 2); and one card per OPEN row of plan-triage.md "
+             "still unanswered (2)", 1)
+    expect("a second ## Answers block counts too", mkrun(
+        tmp / "k", files | {"questions.md": asked + "1. up\n\n## Notes\nx\n\n"
+                                            "## Answers\n2. keep\n"
+                                            "design: OPEN 1, C2 — one queue\n"}),
+        "6b", "design: OPEN 1, C2", 0)
+    expect("a section merely named like ## Answers settles nothing", mkrun(
+        tmp / "l", files | {"questions.md": asked.replace(
+            "## Answers", "## Answers pending") + "1. up\n2. keep\n"
+            "design: OPEN 1, C2 — one queue\n"}),
+        "6", "then one per question in questions.md; and one card per OPEN row", 1)
+    expect("a heading noting its round counts", mkrun(
+        tmp / "m", files | {"questions.md": asked + "1. up\n\n"
+                                            "## Answers (6d hold)\n2. keep\n\n"
+                                            "## Answers — round 3\n"
+                                            "design: OPEN 1, C2 — one queue\n"}),
+        "6b", "design: OPEN 1, C2", 0)
+    noted = mkrun(tmp / "n", files | {
+        "questions.md": asked + "1. up\n2. keep\ndesign: OPEN 1, C2 — one queue\n\n"
+                                "## Notes\n3. an example\ndesign: a stale idea\n"})
+    action = str((plan_next(Run(noted)) or ("", "", ""))[2])
+    check("the Fix round is given the answers and not the notes after them",
+          "2. keep" in action and "example" not in action and "stale" not in action,
+          action)
+    expect("a CONFIRMED finding's answer settles no OPEN row", mkrun(
+        tmp / "f", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: open the queue lazily\n"
+                                            "design: OPEN the queue lazily\n"
+                                            "design: finding 4, keep it\n"}),
+        "6", "still unanswered (2)", 1)
+    expect("an answer cut off before its choice settles nothing", mkrun(
+        tmp / "g", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: OPEN 1\n"
+                                            "design: OPEN 1, C2 —\n"
+                                            "design: OPEN 1 C2 — no comma\n"
+                                            "design: OPEN 1, C2 - a hyphen\n"
+                                            "design: keep one queue\n"}),
+        "6", "still unanswered (2)", 1)
+    expect("a run already implementing is not sent back for old wording", mkrun(
+        tmp / "h", files | {
+            "plan.md": PLAN + "\n## Fix log\n- folded\n",
+            "implementer-ws1-r1.md": "DONE\n",
+            "questions.md": asked + "Round up, keep it.\ndesign: keep one queue\n"}),
+        "10", "brief missing", 0)
+    auto = json.loads(config()) | {"autopilot": True}
+    expect("autopilot decides them itself, and says so", mkrun(
+        tmp / "c", files | {"config.json": json.dumps(auto)}),
+        "6", "take the one you recommend", 0)
 
 
 def case_design_fold_before_validation(tmp: Path) -> None:
@@ -219,6 +405,10 @@ def case_design_fold_before_validation(tmp: Path) -> None:
           "plan-triage.md": "CONFIRMED 1 · WRONG 0 · SETTLED 0 · OPEN 0\n"},
          "7", "FRESH sonnet implementer", 0),
     ]
+    rows.append(("CONFIRMED rows, Fix round cut off → 6b again",
+                 {"questions.md": none_asked, "plan.md": PLAN + "\n## Fix log\n"
+                  "PLAN_FIXING\n", "plan-triage.md": "CONFIRMED 1 · WRONG 0 · "
+                  "SETTLED 0 · OPEN 0\n"}, "6b", "1 CONFIRMED design row(s)", 0))
     for i, (name, files, step, needle, code) in enumerate(rows):
         run = mkrun(tmp / str(i), {"task.md": TASK, "plan.md": PLAN,
                                    "plan-validation.md": VALID,
@@ -345,7 +535,7 @@ def case_pass_two_reads_the_last_plan_fixed_line(tmp: Path) -> None:
 def case_pass_two_cut_logging_has_two_guards(tmp: Path) -> None:
     """The pass-2 shortcut must not swallow a cut that still needs the user: one
     the validation named BEFORE the Fix round (older than plan.md), and one the
-    user already answered (the log would restate their decision as the run's)."""
+    user already answered. A new cut is logged even after an earlier answer."""
     fixed = PLAN + "\n## Fix log\nclaim → fix\nPLAN_FIXED fixed=1 new_paths=yes\n"
     old = mkrun(tmp / "old", {"task.md": TASK, "plan.md": fixed,
                               "questions.md": ANSWERED,
@@ -359,10 +549,10 @@ def case_pass_two_cut_logging_has_two_guards(tmp: Path) -> None:
         "questions.md": ANSWERED + "scope: A — ship as planned\n",
         "plan-validation.md": SCOPE_CUT, "briefs/impl-ws1-r1.md": BRIEF})
     rewrite_after(chosen / "plan-validation.md", chosen / "plan.md")
-    expect("an answered cut that pass 2 repeats dispatches", chosen, "7",
+    expect("a cut pass 2 adds after a scope answer dispatches, unasked", chosen, "7",
            "FRESH sonnet implementer", 0)
-    check("…and is not logged as the run's own decision",
-          not (chosen / "decisions-log.md").exists(), "decisions-log.md exists")
+    log = (chosen / "decisions-log.md").read_text()
+    check("…and the new cut is still logged", "fold WS-2 into WS-1" in log, log)
 
 
 def case_validator_findings_fold_into_the_one_round(tmp: Path) -> None:
@@ -401,6 +591,25 @@ def case_scope_cut_gets_its_own_card(tmp: Path) -> None:
           and "scope selection (fold WS-2 into WS-1)" in r.stdout)
     check("a `Smaller:` cut is asked inside the step-6 relay, named", ok,
           f"exit={r.returncode} out={r.stdout.strip()!r}")
+
+
+def case_scope_line_outside_answers_is_not_a_choice(tmp: Path) -> None:
+    """Only `## Answers` holds what the user chose. A note that quotes a scope line
+    must neither hide the scope card nor start a Fix round nobody picked."""
+    noted = ANSWERED + "\n## Notes\n\nscope: B — fold WS-2 into WS-1\n"
+    run = mkrun(tmp, {"task.md": TASK, "plan.md": PLAN_2WS, "questions.md": noted,
+                      "plan-validation.md": SCOPE_CUT,
+                      "briefs/impl-ws1-r1.md": BRIEF, "briefs/impl-ws2-r1.md": BRIEF})
+    r = state(run)
+    ok = (r.returncode == 1 and "step: 6 " in r.stdout
+          and "scope selection (fold WS-2 into WS-1)" in r.stdout
+          and "Scope decision:" not in r.stdout)
+    check("a `scope:` line outside `## Answers` still asks the scope card", ok,
+          f"exit={r.returncode} out={r.stdout.strip()!r}")
+    (run / "plan-validation.md").write_text(VALID)
+    r = state(run)
+    check("... and with no cut proposed it starts no Fix round",
+          r.returncode == 0 and "step: 7" in r.stdout, r.stdout.strip())
 
 
 def case_smaller_none_is_not_a_decision(tmp: Path) -> None:
@@ -1016,8 +1225,8 @@ def case_opus_always_is_owed(tmp: Path) -> None:
 def case_human_plan_is_owed(tmp: Path) -> None:
     run = mkrun(tmp, {"config.json": config(humanReadablePlan="generate"),
                       "task.md": TASK, "plan.md": PLAN, "questions.md": QUESTIONS})
-    expect("humanReadablePlan=generate and no plan-human.md → step 4, brief H", run,
-           "4", "plan-human.md", 0)
+    expect("humanReadablePlan=generate, unvalidated → the plan is not owed yet",
+           run, "4a", "VALIDATOR", 0)
 
 
 # --- a /teamlead:cycle run whose own options never reached run_config.py ---
@@ -1114,7 +1323,47 @@ def case_follow_up_run_in_a_cycle_worktree(tmp: Path) -> None:
            "4", "PLANNER", 0, home=cycle_home(tmp, CYCLE_FLAGS))
 
 
+def case_rounds_past_eleven_are_seen(tmp: Path) -> None:
+    briefs = {f"briefs/impl-ws1-r{n}.md": BRIEF for n in (1, 2, 11, 12, 23)}
+    run = Run(mkrun(tmp, briefs | {"briefs/impl-ws11-r40.md": BRIEF}))
+    check("round_of reads the highest brief, past round 11 and per stream",
+          (run.round_of(1), run.round_of(11), run.round_of(2)) == (23, 40, 1),
+          f"{run.round_of(1)}, {run.round_of(11)}, {run.round_of(2)}")
+    odd = Run(mkrun(tmp / "odd", {"briefs/impl-ws0-r0.md": BRIEF,
+                                  "briefs/impl-ws0-r060.md": BRIEF,
+                                  "briefs/impl-ws0-r6\u0660.md": BRIEF}))
+    check("round 0 and zero-padded rounds are not rounds", odd.round_of(0) == 1,
+          str(odd.round_of(0)))
+    check("…and add no workstream to the roster", odd.roster == [1], str(odd.roster))
+    linked = mkrun(tmp / "linked", {"briefs/impl-ws1-r1.md": BRIEF})
+    for name in ("impl-ws1-r2.md", "impl-ws3-r1.md"):
+        (linked / "briefs" / name).symlink_to(linked / "gone.md")
+    dangling = Run(linked)
+    check("a dangling brief symlink is no round and no workstream",
+          (dangling.round_of(1), dangling.roster) == (1, [1]),
+          f"{dangling.round_of(1)}, {dangling.roster}")
+
+
+def case_workstream_zero_is_a_stream(tmp: Path) -> None:
+    run = Run(mkrun(tmp, {"config.json": config(securityReview="when-needed"),
+                          "briefs/impl-ws0-r1.md": BRIEF}))
+    before = run.axes(0, 1)
+    run.skip_record(0, 1, "security").write_text("skipped\n")
+    check("a specialist skipped for WS-0 is not expected of it",
+          "security" in before and "security" not in run.axes(0, 1)
+          and "security" in run.axes(), f"{before} {run.axes(0, 1)} {run.axes()}")
+    again = Run(mkrun(tmp / "carried", {
+        "briefs/impl-ws0-r2.md": BRIEF,
+        "triage-ws0-r1.md": "VERDICT: NEEDS_REWORK rows=1\n\n## Re-review set\n"
+                            "security: carried — APPROVED (carried from round 1)\n"}))
+    check("a specialist carried for WS-0 is not expected of its rework round",
+          "security" not in again.axes(0, 2) and "security" in again.axes(0, 1),
+          f"{again.axes(0, 1)} {again.axes(0, 2)}")
+
+
 CASES = [
+    case_rounds_past_eleven_are_seen,
+    case_workstream_zero_is_a_stream,
     case_no_config_is_step_3a,
     case_codex_wanted_but_never_started,
     case_codex_hard_on_a_simple_plan,
@@ -1139,7 +1388,10 @@ CASES = [
     case_plan_without_questions,
     case_questions_without_validation,
     case_answered_without_validation,
-    case_reported_validator_before_human_plan,
+    case_human_plan_comes_last,
+    case_open_design_rows_are_asked,
+    case_late_decisions,
+    case_pass_two_findings_come_before_the_human_plan,
     case_design_fold_before_validation,
     case_autopilot_skips_user_stops_on_resume,
     case_needs_fix_without_fix_log,
@@ -1151,6 +1403,7 @@ CASES = [
     case_pass_two_cut_logging_has_two_guards,
     case_validator_findings_fold_into_the_one_round,
     case_scope_cut_gets_its_own_card,
+    case_scope_line_outside_answers_is_not_a_choice,
     case_smaller_none_is_not_a_decision,
     case_accepted_cut_that_was_never_applied,
     case_applied_cut_dispatches,

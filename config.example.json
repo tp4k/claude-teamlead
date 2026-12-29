@@ -10,7 +10,7 @@
   "_opusPlanReview": "off | fallback | always. The same design review by the bundled teamlead:plan-reviewer agent. `fallback` runs it only when a wanted Codex review could not happen (no login, runner error, timeout) — the failure it exists to prevent is a design review that silently did not occur, since the run continues either way. `always` runs both: a row two independent reviews raise is the cheapest proof a plan is wrong.",
   "opusPlanReview": "off",
 
-  "_humanReadablePlan": "off | generate | pause. `generate` writes $RUN/plan-human.md — the same plan in about a page, aimed at the person who has to approve it rather than at the agents that build from it. `pause` also holds dispatch until they have answered. plan.md stays the source of truth; where the two disagree, plan.md is right.",
+  "_humanReadablePlan": "off | generate | pause. `generate` writes $RUN/plan-human.md — the same plan in about a page, aimed at a person rather than at the agents that build from it. It is written once every question is answered, so it asks nothing. `pause` also holds dispatch until they have answered. plan.md stays the source of truth; where the two disagree, plan.md is right.",
   "humanReadablePlan": "off",
 
   "_securityReview": "off | when-needed | on. `on` is the historical behaviour: the reviewer runs on every workstream, full on opus where the planner tagged `attacker-controlled input: yes`, a bounded sonnet sanity pass where it tagged `no`. `when-needed` skips the `no` streams entirely. That rests on the tag being binding, so it is promoted back to `on` automatically whenever scopeFence is false.",

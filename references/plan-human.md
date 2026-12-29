@@ -2,9 +2,26 @@
 
 The source `plan.md` contains detailed workstream specs, tests, reuse decisions, verification commands, and review tags. Agents require this material.
 
-A person deciding whether to approve the plan needs its behavior and consequential decisions. Those decisions can be difficult to find in hundreds of lines addressed to agents. A readable view supports an informed approval before implementation.
+A person reading the plan needs its behavior and consequential decisions. Those can be difficult to find in hundreds of lines addressed to agents.
 
 Create a human-readable view of the existing plan. Add no facts or decisions. Derive content from `plan.md`, `questions.md`, and `task.md`. If it conflicts with the authoritative `plan.md`, correct this view.
+
+## Everything in it is already decided
+
+This file is written once, at the end of planning: after the user's answers, the Fix round and validation. It asks the reader nothing. No section, bullet or closing line may hold a question, an option to pick, a "to be confirmed", or work still needed on the plan itself.
+
+Before writing, look for anything `plan.md` leaves undecided that would change behavior or scope: a provisional assumption, a question in `questions.md` with no answer, an OPEN row in `$RUN/plan-triage.md` that no answer settles. A numbered, `design:` or `late:` line under `## Answers` settles what it names, and a `late:` line replaces the earlier answer it names. A technical detail the implementer resolves within the spec is not one of these.
+
+If you find one, do not write or change this file. Write the questions to `$RUN/plan-human-questions.md` instead, replacing any earlier batch there (its answers are already in `questions.md` and `plan.md`), so the user decides them on a card. Then return `PLAN_HUMAN_BLOCKED questions=<n>`.
+
+```
+1. <the question, in plain words>
+   a) <option>
+   b) <option>
+   recommended: <letter>
+   rests on: <the evidence for it, in one line>
+   otherwise: <what each other option would change>
+```
 
 ## How it should read
 
@@ -12,7 +29,7 @@ Write it like a short spec handed to a colleague, not a report from a pipeline.
 
 - **The user's perspective first.** Problem and solution say what someone *experiences*, before and after. Structure, modules, and layers come later, if at all.
 - **The user's vocabulary.** Reuse the words from `task.md`. When the plan coined a term, either replace it with a plain one or define it in the same sentence the first time it appears.
-- **No paths, commands, test names, spec quotations, or review tags.** These go stale fast and mean nothing to someone approving behavior. Agents read them in `plan.md`.
+- **No paths, commands, test names, spec quotations, or review tags.** These go stale fast and mean nothing to someone reading for behavior. Agents read them in `plan.md`.
 - **Short beats complete.** Use a bullet when it can replace a sentence. Cut a bullet that adds nothing. About a page; never longer than the plan's own summary would justify.
 - **No hedging and no throat-clearing.** Leave out "it's worth noting", "this plan aims to", and "comprehensive".
 
@@ -60,8 +77,7 @@ does not deliver belongs under "Out of scope", not here.>
 - **<the decision>** — <the consequence that was accepted>. *(<source: "your answer
   to Q2" or "planner">)*
 
-<From plan.md's `## Decisions taken` and questions.md's `## Answers`. This is the
-section most worth a careful read: a misunderstanding is still cheap to fix here.>
+<From plan.md's `## Decisions taken` and questions.md's `## Answers`.>
 
 ## Out of scope
 
@@ -69,32 +85,24 @@ section most worth a careful read: a misunderstanding is still cheap to fix here
 
 <A reader's most common objection to a plan is something it never claimed to do.>
 
-## Open risks
+## Known risks
 
-- <only what is genuinely uncertain: a claim the validator flagged, a design-review
-  row nobody settled, a dependency that may not behave>
+- **<what could go wrong>** — <how the plan handles it: the check, the fallback, or
+  the consequence already accepted>
 
-<Write "None." when there are none — an invented risk costs the reader's trust in
-every other section.>
-
-## Before you approve
-
-- <two to four pointed questions aimed at THIS plan's weakest joints, each naming the
-  item it is about: "Workstream 2 waits on 1 — could they run together?", "Decision 3
-  drops the CSV export — still fine?", "Is workstream 4 one piece of work or two?">
+<Only risks the plan itself names. Write "None." when there are none — an invented
+risk costs the reader's trust in every other section.>
 ````
 
 Number workstreams as `plan.md` numbers them, so a reader can cross-reference the source. "Blocked by" restates `plan.md`'s waves and dependencies. It does not decide them. Write each acceptance check as an action and the result a person would observe. A test name or a file path does not belong here.
 
-"Before you approve" may contain only questions about content already in the plan. Draw them from these checks: Is the work split at the right size? Are the blocking edges real? Should any workstreams be merged or split? Are the decisions acceptable? Never raise a concern the plan does not support.
-
 Use only the sections above.
 
-## Regenerating it after a Fix round
+## Rewriting it after the user has read it
 
-Answers, design corrections, and validation can change the plan before dispatch. Someone who already read the human version needs an explicit change notice. Do not regenerate it silently.
+A first version has no change notice: the reader has nothing to compare it with. The same holds for a rewrite nobody has read yet.
 
-Rewrite the file and put this **first, above the title**:
+Only when your prompt says `Shown to the user before:` did someone read an earlier version. Then rewrite the file and put this **first, above the title**:
 
 ```markdown
 ## Changes since you last read this
@@ -102,4 +110,4 @@ Rewrite the file and put this **first, above the title**:
 - <what changed, in one line, newest first> — <why: the answer, the finding, the validator row>
 ```
 
-Put the latest change first. Preserve every earlier entry. This list records the file's history. If the plan did not change, do not regenerate the file or add a "none" notice.
+Put the latest change first. Preserve every earlier entry. If the plan did not change, do not regenerate the file or add a "none" notice.

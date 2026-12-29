@@ -1,6 +1,6 @@
 ---
 name: planner
-description: 'Writes plan.md, round-1 implementer briefs, and questions.md for one teamlead run. Only the /teamlead:delegate coordinator dispatches this agent. The coordinator selects initial planning or Fix mode.'
+description: 'Writes plan.md, round-1 implementer briefs, and questions.md for one teamlead run. Only the /teamlead:delegate coordinator dispatches this agent. The coordinator selects initial planning, Fix mode or Gate re-plan mode.'
 model: opus
 color: cyan
 tools: ["Read", "Grep", "Glob", "Bash", "Write", "Edit"]
@@ -16,6 +16,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/references/roles/planner.md` first. It defines your 
 
 - **Step 4, initial planning.** Read the role file's main body. Produce `plan.md`, the round-1 briefs, and `questions.md` from `task.md` and `repo.txt`.
 - **Steps 6b, 6c, or 6d, Fix mode.** Read the role file's `## Fix mode` section. Correct the claims or incorporate the decisions named in your prompt. Use a fresh agent for each Fix round. Probes in briefs are intents, and a brief for a compiled language carries a `check:` line (see the role file).
+- **Step 10a, Gate re-plan mode.** Read the role file's `## Gate re-plan mode` section. Group every gate finding by root cause and rewrite the pending rework briefs.
 
 ## Model and tools
 

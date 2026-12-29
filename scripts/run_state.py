@@ -22,6 +22,7 @@ Exit codes, so a resume is one command and a branch:
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -139,10 +140,11 @@ class Run:
         found = {int(n) for n in WS_HEADING.findall(self.text("plan.md"))}
         if not found:
             found = {int(m.group(1)) for f in (self.run / "briefs").glob("impl-ws*.md")
-                     if (m := re.match(r"impl-ws(\d+)-r\d+\.md$", f.name))}
+                     if (m := re.match(r"impl-ws(\d+)-r[1-9][0-9]*\.md$", f.name))
+                     and f.is_file()}
         return sorted(found) or [1]
 
-    def axes(self, ws: int = 0, rnd: int = 1) -> tuple[str, ...]:
+    def axes(self, ws: int | None = None, rnd: int = 1) -> tuple[str, ...]:
         """Which reviewers this round is meant to produce.
 
         Round 1 is the run-wide set: code always, the specialists unless a flag
@@ -164,8 +166,8 @@ class Run:
         """
         allowed = tuple(a for a in AXES if a == "code" or (
             self.setting(a) != "off"
-            and not (ws and self.skip_record(ws, rnd, a).exists())))
-        if rnd < 2 or not ws:
+            and not (ws is not None and self.skip_record(ws, rnd, a).exists())))
+        if rnd < 2 or ws is None:
             return allowed
         carried = self.carried(ws, rnd)
         return tuple(a for a in allowed if a == "code" or a not in carried)
@@ -236,8 +238,10 @@ class Run:
 
     def round_of(self, ws: int) -> int:
         """The highest round with a brief — the round actually in play."""
-        rounds = [r for r in range(1, 12) if self.brief(ws, r).exists()]
-        return rounds[-1] if rounds else 1
+        rounds = [int(m.group(1)) for f in (self.run / "briefs").glob("impl-*.md")
+                  if (m := re.match(rf"impl-ws{ws}-r([1-9][0-9]*)\.md$", f.name))
+                  and f.is_file()]
+        return max(rounds, default=1)
 
 
 def stream_line(r: Run, ws: int) -> str:
@@ -452,7 +456,6 @@ def design_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     """
     opts = options(r)
     codex, opus = opts.get("codexPlanReview"), opts.get("opusPlanReview")
-    human = opts.get("humanReadablePlan")
     pkg = r.run / PLAN_REVIEW_DIR
     codex_wanted = codex == "always" or (
         codex == "hard" and "complex=yes" in r.text("questions.md"))
@@ -481,11 +484,6 @@ def design_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
                 "review if it is still running; if it failed, timed out or had "
                 "no login, spawn teamlead:plan-reviewer (brief D, fallback line)",
                 False)
-    if human in ("generate", "pause") and not (r.run / "plan-human.md").exists():
-        return (4, "human-readable plan missing", f"humanReadablePlan={human}: "
-                "spawn teamlead:writer for $RUN/plan-human.md (brief H) — step 4a. "
-                "If that writer is already running, do not spawn another: wait "
-                "with wait_for.py $RUN/plan-human.md", False)
     if (answered or opus_file.exists()) and not (r.run / "plan-triage.md").exists():
         return (5, "plan triage not written", "you write $RUN/plan-triage.md: "
                 "every row of every returned design review, verbatim, with its "
@@ -496,10 +494,16 @@ def design_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
 def autopilot(r: Run) -> bool:
     """`--autopilot`: skip the stops that wait on the user (SKILL.md 6, 6d).
 
-    An explicit humanReadablePlan=pause is the one hold it keeps; nothing this
-    script models is that hold, so every user stop here is skippable.
+    An explicit humanReadablePlan=pause is the one hold it keeps, so
+    human_plan_gap asks for that approval without consulting this.
     """
     return paths.read_json(r.run / "config.json").get("autopilot") is True
+
+
+# Coordinators note the round in the heading: `## Answers (6d hold)`, `## Answers —
+# round 2`. `## Answers pending` is not an answer.
+ANSWERS = re.compile(r"^## Answers(?: +[(—–-][^\n]*)?[ \t]*$(.*?)(?=^## |\Z)",
+                     re.M | re.S)
 
 
 def recommended_labels(q: str) -> dict[str, str]:
@@ -511,7 +515,7 @@ def recommended_labels(q: str) -> dict[str, str]:
     """
     labels: dict[str, str] = {}
     num, options = "", {}
-    for ln in q.partition("## Answers")[0].splitlines():
+    for ln in ANSWERS.split(q)[0].splitlines():
         if m := re.match(r"(\d+)\.\s", ln):
             num, options = m.group(1), {}
         elif m := re.match(r"\s+([a-z])\)\s+(.+)", ln):
@@ -541,6 +545,18 @@ def accepts_recommendation(answer: str, labels: dict[str, str]) -> bool:
     return num in labels and body == labels[num]
 
 
+def fix_interrupted(r: Run) -> bool:
+    """Whether a planner Fix round started and never finished.
+
+    Its first edit writes `PLAN_FIXING`, its last turns that into `PLAN_FIXED`.
+    """
+    return bool(re.search(r"^PLAN_FIXING\b", r.text("plan.md"), re.M))
+
+
+def fix_finished(r: Run) -> bool:
+    return "## Fix log" in r.text("plan.md") and not fix_interrupted(r)
+
+
 def fold_owed(r: Run, q: str) -> str:
     """Why step 6b's planner Fix round is owed and has not run, else "".
 
@@ -550,14 +566,13 @@ def fold_owed(r: Run, q: str) -> str:
     plan and need no round. Every Fix round appends `## Fix log`, and before the
     validator has run, none other can have.
     """
-    if "## Fix log" in r.text("plan.md"):
+    if fix_finished(r):
         return ""
     counts = re.findall(r"CONFIRMED\s+(\d+)\s*·", r.text("plan-triage.md"))
     confirmed = int(counts[-1]) if counts else 0
     owed = [f"{confirmed} CONFIRMED design row(s)"] if confirmed else []
     labels = recommended_labels(q)
-    answers = q.partition("## Answers")[2]
-    for ln in (raw.strip() for raw in answers.splitlines()):
+    for ln in (raw.strip() for raw in given_answers(q).splitlines()):
         if ln.startswith("design:") and not ln.lower().endswith(
                 "recommendation accepted"):
             owed.append(ln)
@@ -579,7 +594,7 @@ def validator_fix_applied(r: Run) -> bool:
         newer = plan.stat().st_mtime_ns > pv.stat().st_mtime_ns
     except OSError:
         return False
-    return newer and "## Fix log" in r.text("plan.md")
+    return newer and fix_finished(r)
 
 
 def plan_written_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
@@ -608,6 +623,35 @@ def plan_written_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     return None
 
 
+def given_answers(q: str) -> str:
+    """The text of every `## Answers` section, without the sections between them."""
+    return "\n".join(body.strip() for body in ANSWERS.findall(q))
+
+
+def implementing(r: Run) -> bool:
+    """Whether implementers have reported, so the plan was settled long ago.
+
+    Such a run may have recorded its answers in an older wording; never send it back.
+    """
+    return any(r.run.glob("implementer-*.md"))
+
+
+def open_design_rows(r: Run, q: str) -> int:
+    """How many OPEN design findings no answer names yet.
+
+    Cards go out four at a time, so a resume can land between two calls, and a
+    CONFIRMED finding's card writes a `design:` line too. Only a line naming the
+    finding's row settles it: `design: OPEN 3, C5 — <choice>`.
+    """
+    if implementing(r):
+        return 0
+    counts = re.findall(r"OPEN\s+(\d+)", r.text("plan-triage.md"))
+    lines = re.findall(r"^design: OPEN +([\w-]+(?: *, *[\w-]+)*) *— *\S",
+                       given_answers(q), re.M)
+    settled = {row for ln in lines for row in re.findall(r"[\w-]+", ln)}
+    return max(0, int(counts[-1]) - len(settled)) if counts else 0
+
+
 def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
     """What the step-6 relay still has to ask: questions and/or the scope cut.
 
@@ -619,11 +663,22 @@ def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
     the same batch; a cut is a real decision, so it holds even with no questions.
     """
     owed = []
-    if "## Answers" not in q and "No open questions." not in q:
+    if not ANSWERS.search(q) and "No open questions." not in q:
         owed.append("one card per CONFIRMED design choice, then one per question "
                     "in questions.md")
+    # The batches of four can split here too, with only the first one answered.
+    left = (set(re.findall(r"^(\d+)\.\s", ANSWERS.split(q)[0], re.M))
+            - set(re.findall(r"^(\d+)\. +\S", given_answers(q), re.M)))
+    if ANSWERS.search(q) and left and not implementing(r):
+        owed.append("one card per question of questions.md still unanswered "
+                    f"({', '.join(sorted(left, key=int))})")
+    if rows := open_design_rows(r, q):
+        owed.append("one card per OPEN row of plan-triage.md still unanswered "
+                    f"({rows}), each choice appended to questions.md's ## Answers as "
+                    "`design: OPEN <row> — <choice>`")
     cut = scope_cut(r) if ask_cut else ""
-    chosen = next((ln for ln in q.splitlines() if ln.startswith("scope:")), "")
+    chosen = next((ln for ln in given_answers(q).splitlines()
+                   if ln.startswith("scope:")), "")
     if cut and not chosen:
         owed.append(f"the scope selection ({cut}): one option per A)/B)/C) line, "
                     "its `scope:` line appended to questions.md's ## Answers")
@@ -652,14 +707,31 @@ def pass_two_cut(r: Run) -> str:
     return scope_cut(r) if last_fix_added_paths(r) else ""
 
 
+def cut_row(cut: str) -> str:
+    return f"- plan-validation.md (pass 2): new scope cut named, not taken — {cut}"
+
+
 def log_cut(r: Run, cut: str) -> None:
     """Append a pass-2 scope cut to decisions-log.md, once."""
     log = r.run / "decisions-log.md"
-    row = f"- plan-validation.md (pass 2): scope cut named, not asked — {cut}"
+    row = cut_row(cut)
     existing = log.read_text(errors="replace") if log.exists() else ""
     if row not in existing:
         head = existing if existing else "# Decisions log\n\n"
         log.write_text(head.rstrip("\n") + "\n" + row + "\n")
+
+
+def keep_pass_two_cut(r: Run) -> bool:
+    """Log a cut pass 2 named; True if it named one.
+
+    An earlier `scope:` answer does not cover it: pass 2 names only new cuts.
+    Also run before each planner spawn: a later Fix round makes plan.md the newer
+    file again, and then only the log can tell this cut from an unasked one.
+    """
+    cut = pass_two_cut(r)
+    if cut:
+        log_cut(r, cut)
+    return bool(cut)
 
 
 TAG_UPGRADES = "tag-upgrades.md"
@@ -686,8 +758,11 @@ def pass_two_owed(r: Run) -> bool:
 
     Pass 2 re-checks facts on the fixed plan only, and only the paths that round
     introduced are unchecked, so it is owed when plan.md is newer than the
-    validation and the last `PLAN_FIXED` line says `new_paths=yes`.
+    validation and the last `PLAN_FIXED` line says `new_paths=yes`. Once
+    implementers report, later edits (living sections, a gate re-plan) owe none.
     """
+    if implementing(r):
+        return False
     plan, pv = r.run / "plan.md", r.run / "plan-validation.md"
     try:
         if plan.stat().st_mtime_ns <= pv.stat().st_mtime_ns:
@@ -697,8 +772,58 @@ def pass_two_owed(r: Run) -> bool:
     return last_fix_added_paths(r)
 
 
+LATE_QUESTIONS = "plan-human-questions.md"
+
+
+def late_state(r: Run) -> str:
+    """How far the current late batch got: open, answered, folded or done.
+
+    Written down by the coordinator, never inferred from file times: a planner
+    that died halfway through a Fix round has touched plan.md too, and a change
+    the plan already covered leaves plan-human.md rightly untouched.
+    """
+    if not (r.run / LATE_QUESTIONS).exists():
+        return "done"
+    states = re.findall(r"^state: (answered|folded|done)\s*$",
+                        r.text(LATE_QUESTIONS), re.M)
+    return states[-1] if states else "open"
+
+
+def late_decisions_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
+    """Step 6d questions nobody has answered yet; plan_next folds the answered ones."""
+    if late_state(r) != "open":
+        return None
+    auto = autopilot(r)
+    how = "take the recommendations" if auto else "ask them as cards, as in step 6"
+    return ("6d", "the plan still has undecided questions", f"$RUN/{LATE_QUESTIONS}"
+            ": skip any that already has its `late:` line; for the rest, "
+            f"{how}, record each as a `late:` line under ## Answers in "
+            f"$RUN/questions.md, then append `state: answered` to "
+            f"{LATE_QUESTIONS}", not auto)
+
+
+def human_plan_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
+    """Step 6d: the human-readable plan, then the approval `pause` promised."""
+    human = options(r).get("humanReadablePlan")
+    if human not in ("generate", "pause"):
+        return None
+    if not (r.run / "plan-human.md").exists() or late_state(r) != "done":
+        return ("6d", "human-readable plan missing or outdated",
+                f"humanReadablePlan={human}: the plan is settled, so spawn "
+                "teamlead:writer for $RUN/plan-human.md (brief H), or wait for it if "
+                "it is already running. Then append `state: done` to $RUN/"
+                f"{LATE_QUESTIONS} if that file exists. If it returns "
+                "PLAN_HUMAN_BLOCKED, settle its questions first (step 6d)", False)
+    approved = re.search(r"^plan: approved", r.text("questions.md"), re.M)
+    if human == "pause" and not approved:
+        return ("6d", "plan approval outstanding", "humanReadablePlan=pause: show the "
+                "user $RUN/plan-human.md and ask for approval (step 6d). Once they "
+                "approve, append `plan: approved` to $RUN/questions.md", True)
+    return None
+
+
 def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
-    """The pre-dispatch half of the loop: steps 3 to 6c.
+    """The pre-dispatch half of the loop: steps 3 to 6d.
 
     The order is the one that lets every question reach the user in one batch.
     The validator grades the plan at 4a, beside the design review; the relay at
@@ -706,14 +831,15 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
     scope cut together; one planner Fix round at 6b folds all of that and the
     validator's PLAN_NEEDS_FIX findings; and a second validator pass at 6c runs
     only when that round added paths, asks nothing, and logs any `Smaller:` cut
-    it names to `$RUN/decisions-log.md`.
+    it names to `$RUN/decisions-log.md`. The human-readable plan comes last, so
+    the first version anyone reads already holds every answer and correction.
     """
     keep_tag_upgrades(r)
     gap = plan_written_gap(r)
     if gap:
         return gap
     q = r.text("questions.md")
-    if "adr_conflict=yes" in q and "## Answers" not in q:
+    if "adr_conflict=yes" in q and not ANSWERS.search(q):
         return (5, "ADR conflict", "HALT per references/adr-workflow.md: name the ADR "
                 "and clause and ask the user. Do not dispatch", True)
     gap = design_gap(r)
@@ -724,26 +850,32 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
         return ("4a", "plan unvalidated", "spawn the PLAN VALIDATOR (brief V) beside "
                 "the plan design review; it asks nothing, and a `Smaller:` cut it "
                 "names joins the step-6 relay", False)
-    chosen_cut = any(ln.startswith("scope:") for ln in q.splitlines())
-    late_cut = "" if chosen_cut else pass_two_cut(r)
-    if late_cut:
-        log_cut(r, late_cut)
-    asked = "" if autopilot(r) else relay_owed(r, q, ask_cut=not late_cut)
+    late_cut = keep_pass_two_cut(r)
+    logged = cut_row(scope_cut(r)) in r.text("decisions-log.md")
+    if autopilot(r) and open_design_rows(r, q):
+        return (6, "OPEN design findings undecided", "autopilot: for each unanswered "
+                "OPEN row of plan-triage.md write its options and take the one you "
+                "recommend. Append each choice to questions.md's ## Answers as "
+                "`design: OPEN <row> — <choice>`", False)
+    asked = "" if autopilot(r) else relay_owed(r, q, not (late_cut or logged))
     if asked:
         return (6, "user relay outstanding", "send the ONE relay turn: plan summary "
-                "and the plan-triage counts as text, then ONE AskUserQuestion call — "
-                f"{asked}. The validator's findings ride along in the same turn; "
-                "options labelled with their own words", True)
+                "and the plan-triage counts as text, then ONE AskUserQuestion call "
+                f"(four cards at most, the rest on the next turn) — {asked}. The "
+                "validator's findings ride along in the same turn; options labelled "
+                "with their own words", True)
     pv = verdict(pv_file)
-    chosen = next((ln for ln in q.splitlines() if ln.startswith("scope:")), "")
+    chosen = next((ln for ln in given_answers(q).splitlines()
+                   if ln.startswith("scope:")), "")
     # A cut the user accepted and nobody applied is the exact failure the selection
     # exists to prevent, and it is derivable: Fix mode logs `scope: chose …` into
     # plan.md, so an accepted letter with no such line means the round never ran.
     cut_owed = (chosen and not chosen[7:].lstrip().startswith("A")
-                and "scope: chose" not in r.text("plan.md"))
+                and ("scope: chose" not in r.text("plan.md") or fix_interrupted(r)))
     fold = fold_owed(r, q)
     findings = pv == "PLAN_NEEDS_FIX" and not validator_fix_applied(r)
-    if fold or cut_owed or findings:
+    late = late_state(r) == "answered"
+    if fold or cut_owed or findings or late or fix_interrupted(r):
         parts = []
         if fold:
             parts.append(f"folding {fold}")
@@ -751,26 +883,193 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
             parts.append(f"`Scope decision: {chosen[7:].strip()}`")
         if findings:
             parts.append("the validator's findings in plan-validation.md")
+        # An interrupted round replays old answers, so what replaced them comes too.
+        if late or (fix_interrupted(r) and re.search(r"^late:", q, re.M)):
+            parts.append("the `late:` lines of $RUN/questions.md (each overrides the "
+                         "earlier answer or scope choice it names)")
+        if not parts:
+            parts.append("whatever the interrupted round left unfinished")
         # 6b is where the answers and the cut fold; a round that is owed only for
         # the validator's findings keeps its own label.
-        step = "6b" if fold or cut_owed else "6c"
-        label = "plan Fix round not run" if step == "6b" else "plan needs fixing"
+        step = "6b" if fold or cut_owed or late else "6c"
+        label = ("late decisions not in the plan" if late else
+                 "plan Fix round not run" if step == "6b" else "plan needs fixing")
+        # Only an earlier round can have added these, and the new one cannot know it.
+        unchecked = (" Tell it that an earlier round's paths are still unchecked, so "
+                     "its PLAN_FIXED line must say new_paths=yes."
+                     if fix_interrupted(r) or pass_two_owed(r) else "")
+        wait = ("use its completion result" if "## Fix log" in r.text("plan.md") else
+                "wait with --rewritten $RUN/plan.md --expect $RUN/plan.md PLAN_FIXED")
+        folded = (f" Then append `state: folded` to $RUN/{LATE_QUESTIONS}."
+                  if late else "")
         return (step, label, "spawn a fresh opus planner in Fix mode (brief F) "
-                f"{' and '.join(parts)}, then wait with --rewritten $RUN/plan.md "
-                "--expect $RUN/plan.md PLAN_FIXED — the validator grades the plan "
-                "after this round, not before it", False)
+                f"{' and '.join(parts)}, then {wait} — the validator grades the plan "
+                f"after this round, not before it.{unchecked}{folded}", False)
+    gap = late_decisions_gap(r)
+    if gap:
+        return gap
     if pass_two_owed(r):
         return ("6c", "plan changed after validation", "spawn the PLAN VALIDATOR "
                 "(brief V, pass 2): the Fix round added paths, so check them. It "
                 "asks nothing; a `Smaller:` cut it names is logged to "
                 "$RUN/decisions-log.md", False)
-    return None
+    return human_plan_gap(r)
 
 
 # The roles whose spawn marks a step boundary, and so can be checked against
 # the run directory before they start. Reviewers, verifiers and writers are
 # spawned at many points and prove nothing about what came before them.
 GATED_ROLES = ("planner", "plan-validator", "implementer")
+
+
+# Code rework at gates 4, 8, 12, … is re-planned by root cause before it is coded.
+REPLAN_EVERY = 4
+
+
+def newest_gate(r: Run) -> tuple[int, int]:
+    """(number, start time in ns) of the newest gate next.py recorded, or zeros."""
+    try:
+        gates = json.loads(r.text("next-state.json"))["gates"]
+        k = max(int(n) for n in gates)
+        return k, int(gates[str(k)].get("started_ns", 0))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 0, 0
+
+
+TRIAGE_VERDICTS = ("APPROVED", "APPROVED_WITH_NOTES", "NEEDS_REWORK",
+                   "NEEDS_DECISION", "STOP")
+TRIAGE_FIELD = re.compile(r"^[ \t#*_`]*verdict[ \t*_`]*:(.*)$", re.I | re.M)
+# The value alone, or followed by routing metadata (`rows=5 …`) or a `(note)`.
+TRIAGE_VALUE = re.compile(rf"[ \t*_`]*({'|'.join(TRIAGE_VERDICTS)})[*_`]*"
+                          r"(?:[ \t]+(?:\w+=|\().*)?[ \t]*", re.I)
+
+
+def triage_verdict(path: Path) -> str:
+    """A finished triage's verdict; "" for a missing, cut-off or undecided one.
+
+    Every `Verdict:` line must hold one verdict, and all of them the same one:
+    `A | B`, `A or B` and two lines that differ decide nothing.
+    """
+    text = path.read_text(errors="replace") if path.exists() else ""
+    found: set[str] = set()
+    for field in TRIAGE_FIELD.findall(text):
+        value = TRIAGE_VALUE.fullmatch(field)
+        if not value or "|" in field:
+            return ""
+        found.add(value.group(1).upper())
+        note = re.sub(r"\w+=\S*", "", field).upper()  # a path may say "stop"
+        found.update(w for w in re.findall(r"[A-Z]+(?:_[A-Z]+)*", note)
+                     if w in TRIAGE_VERDICTS)
+    return found.pop() if len(found) == 1 else ""
+
+
+def replan_answers(questions: str) -> list[tuple[int, str]]:
+    """The user's scope answers, oldest first: the gate and the `replan <K>:` line.
+
+    One gate can have several, since its re-plan may ask again.
+    """
+    return [(int(k), line) for line, k in re.findall(
+        r"^(replan (\d+): *\S.*)$", given_answers(questions), re.M)]
+
+
+def replan_answered(r: Run, k: int) -> bool:
+    """Whether the user answered the scope question of gate K's re-plan."""
+    return any(g == k for g, _ in replan_answers(r.text("questions.md")))
+
+
+# How next.py opens the rework brief it writes itself. Only the opening counts: a
+# triage's brief may quote the words.
+ROUTER_BRIEF = re.compile(
+    r"# Implementer brief — WS-\d+ — round \d+\n\n"
+    r"Rework after the verification gate of round \d+\. Written by next\.py;")
+
+
+def router_written(brief: Path) -> bool:
+    """Whether next.py wrote this rework brief itself, after a failed verification."""
+    return brief.exists() and bool(
+        ROUTER_BRIEF.match(brief.read_text(errors="replace")))
+
+
+def gate_rework(r: Run, ws: int, rnd: int, started: int) -> bool:
+    """Whether code round `rnd` is a gate's, not next.py's or the stream triage's.
+
+    A stream triage's NEEDS_REWORK is code unless the round has a docs brief. Its
+    NEEDS_DECISION can need none, so an older one than the gate wrote no brief.
+    shortcut: a newer one without a brief claims the gate's next brief, which then
+    skips that re-plan; record the brief's writer if that turns up in real runs.
+    """
+    tri = r.phase_file("triage", ws, rnd - 1)
+    said = verdict(tri) if tri else ""
+    docs = r.run / "briefs" / f"docs-ws{ws}-r{rnd - 1}.md"
+    stream = (tri is not None and (said == "NEEDS_REWORK" or (
+                  said == "NEEDS_DECISION" and tri.stat().st_mtime_ns > started))
+              and not docs.exists()
+              and not (r.run / f"docs-fix-ws{ws}-r{rnd - 1}.md").exists())
+    return not stream and not router_written(r.brief(ws, rnd))
+
+
+def stream_docs(r: Run, ws: int, rnd: int, started: int) -> bool:
+    """Whether the unwritten docs brief of `rnd` is the stream triage's.
+
+    Streams settle before a gate starts, so only a triage newer than it is open.
+    """
+    tri = r.phase_file("triage", ws, rnd)
+    return (tri is not None and tri.stat().st_mtime_ns > started
+            and verdict(tri) in ("NEEDS_REWORK", "NEEDS_DECISION")
+            and not (r.run / f"docs-fix-ws{ws}-r{rnd}.md").exists())
+
+
+def replan_owed(r: Run) -> tuple[int, str]:
+    """(gate, what) the newest gate still needs before its rework is coded.
+
+    `triage`: its triage is missing or has no verdict, so a brief may be half of
+    one. The rest is the root-cause re-plan. `plan`: the planner has not reported.
+    `replan`: the user answered its scope question. `ask`: that question is open.
+    `line`: the report does not end in its routing line. "": nothing is owed.
+    Commits prove nothing here, since a coordinator-fix moves HEAD too; an
+    implementer report newer than the gate does. A brief of a stream triage or
+    of next.py is whole and no gate's rework: nothing is owed for it, and its
+    report does not say that the gate's own rework was coded.
+    """
+    k, started = newest_gate(r)
+    coded = any(
+        (rep := r.report(ws, rnd)) is not None and rep.stat().st_mtime_ns > started
+        and gate_rework(r, ws, rnd, started)
+        for ws in r.roster for rnd in range(1, r.round_of(ws) + 1))
+    decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
+    pending = [(ws, r.round_of(ws)) for ws in r.roster
+               if r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None]
+    from_gate = any(gate_rework(r, ws, rnd, started) for ws, rnd in pending)
+    if k and not decided:
+        return k, "" if coded or (pending and not from_gate) else "triage"
+    out = r.run / f"gate-replan-r{k}.md"
+    # Either verdict asks for code only with a brief, which a re-plan may have
+    # deleted since: rework can be docs-only, and a decision can need none.
+    rework = decided in ("NEEDS_REWORK", "NEEDS_DECISION") and (
+        out.exists() or from_gate)
+    if not k or k % REPLAN_EVERY or not rework:
+        return k, ""
+    if not out.exists():
+        return k, "" if coded else "plan"
+    last = r.text(out.name).rstrip().rpartition("\n")[2].rstrip()
+    if last == "SCOPE_CHANGE: no":
+        return k, ""
+    if last != "SCOPE_CHANGE: yes":
+        return k, "line"
+    asked = r.run / "questions.md"
+    answered = (replan_answered(r, k)
+                and asked.stat().st_mtime_ns > out.stat().st_mtime_ns)
+    return k, "replan" if answered else "ask"
+
+
+def replan_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
+    k, what = replan_owed(r)
+    if not what:
+        return None
+    label = ("triage unfinished" if what == "triage" else
+             "re-plan by root cause outstanding")
+    return ("10a", f"gate {k} {label}",
+            f"run next.py {r.run}, which prints what it still needs", what == "ask")
 
 
 def spawn_gap(r: Run, role: str) -> tuple[int | str, str, str, bool] | None:
@@ -788,12 +1087,16 @@ def spawn_gap(r: Run, role: str) -> tuple[int | str, str, str, bool] | None:
         return None
     # A validator spawned now may be pass 2, about to replace pass 1's report.
     keep_tag_upgrades(r)
+    if role == "planner":
+        keep_pass_two_cut(r)
     if not (r.run / "config.json").exists():
         return plan_next(r)  # step 3 or 3a, whichever is missing
     gap = cycle_gap(r)
     if gap or role == "planner":
         return gap
-    return plan_written_gap(r) if role == "plan-validator" else plan_next(r)
+    if role == "plan-validator":
+        return plan_written_gap(r)
+    return plan_next(r) or replan_gap(r)
 
 
 FOLLOWUP_OF = re.compile(r"^followup-of:\s*(\S.*)$", re.M)
@@ -860,6 +1163,13 @@ def main(argv: list[str]) -> int:
             print(stream_line(r, ws))
         # Wave order matters, but a stream's own gap is what a resume acts on, so
         # take the lowest-numbered stream that is not finished and act there.
+        # From the first gate on, only next.py knows what is owed: gates, their
+        # triage and re-plans are not in any stream's files.
+        if newest_gate(r)[0]:
+            print("step: 10a — final gate loop")
+            print(f"next: run next.py {run}: it waits for whatever is still running; "
+                  "add --redo only when the agent or review it names is gone")
+            return 0
         pending = [s for ws in r.roster if (s := stream_next(r, ws))]
         if not pending:
             print("step: 11 — every workstream approved")

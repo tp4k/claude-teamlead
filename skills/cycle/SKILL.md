@@ -14,15 +14,15 @@ A matching cwd alone does not load path-scoped CLAUDE.md outside workspace roots
 
 `$ARGUMENTS` contains the task. Remove `--slug`, `--base`, and `--resume`. Pass the remaining prose and flags to delegate. Its `run_config.py` resolves known flags.
 
-Add `--codex-plan-review=always` and `--with-human-readable-plan=generate` only when the user supplied no explicit value for that option. User flags take precedence. A plan correction costs less before building and reviewing the work. The human-readable plan lets a user inspect the result of a one-line request.
+Add `--codex-plan-review=always` and `--with-human-readable-plan=generate` only when the user supplied no explicit value for that option. User flags take precedence. A plan correction costs less before building and reviewing the work. The human-readable plan lets a user inspect the result of a one-line request; it is written after every question is answered.
 
 ## Four decision points
 
 The cycle can present four routine decisions, subject to run settings:
 
 1. **Delegate step 3a:** choose plan review, human plan, security review, and performance review. The card shows current resolved defaults.
-2. **Delegate step 6:** answer the one batch of unresolved questions, design choices, and any scope card. `go` accepts all recommendations. After this batch the run asks again only when it halts.
-3. **Delegate step 6d:** inspect the final plan when the hold conditions require it. These include confirmed design corrections and a requested pause. Read `$RUN/plan-human.md` when generated.
+2. **Delegate step 6:** answer the one batch of unresolved questions, design choices, and any scope card. `go` accepts all recommendations. After this batch the run asks again only when it halts, or when the human-plan writer finds a decision nobody has made.
+3. **Delegate step 6d:** inspect the final plan when the hold conditions require it. These include confirmed design corrections and a requested pause. `$RUN/plan-human.md`, when generated, is written just before this point and holds no open question.
 4. **Codex-review step 4:** choose which verified out-of-scope findings to follow up. It appears only when you run that skill.
 
 A collision or ambiguous bootstrap can require an additional setup decision. No step merges or pushes.
@@ -38,7 +38,7 @@ git rev-parse --path-format=absolute --git-common-dir
 Use that path's parent as `<repo>`. `--show-toplevel` can return a linked worktree and incorrectly nest another tree.
 
 - **Slug:** use `--slug` or derive `<issue-number>-<two-or-three-word-kebab>` from the task. Examples: `980-toolgate`, `deferred-ledger`. Use lowercase `[a-z0-9-]`, at most 30 characters. Do not ask the user to derive it. The slug identifies worktree, branch, run, and session.
-- **Worktree:** `<repo-parent>/<repo-name>-<slug>`, beside the repository.
+- **Worktree:** `<repo>/.claude/worktrees/<repo-name>-<slug>`. Claude Code confirms every `EnterWorktree` into a tree outside the session's `<project>/.claude/worktrees/`, and no hook or `permissions.allow` rule can pre-approve that confirmation (verified headless, 2026-11-24). Only a tree under that directory enters silently. Exception: when `<repo>` is under `~/.claude`, use `~/<repo-name>-<slug>`, because a plugin worktree inside `~/.claude/skills` registers as a duplicate plugin; the confirmation then appears once.
 - **Branch:** `<type>/<slug>`. Derive type as fix, feat, chore, or docs from the task.
 - **Base:** use `--base`, otherwise main.
 
@@ -66,6 +66,8 @@ git -C <worktree> log --oneline -1
 ```
 
 Confirm HEAD equals `origin/<base>`.
+
+For a tree inside `<repo>`, run `git -C <repo> check-ignore -q <worktree>`. If it is not ignored, append `/.claude/worktrees/` to `<repo>/.git/info/exclude` and say so: otherwise the primary checkout shows the tree as untracked and a broad `git add` stages it. Run `check-ignore` again: if a `.gitignore` rule still re-includes the tree, tell the user. The exclude file is local; never edit the repository's `.gitignore` for this.
 
 ## 4. Carry the ignored local config
 
@@ -123,7 +125,7 @@ Preserve the exact request. Write the file even when normal execution does not r
 EnterWorktree({ path: "<worktree>" })
 ```
 
-Write the task file first and supply the same absolute worktree path. The allow-cycle-worktree hook checks both the worktree and session ID. It grants no other session access. It also requires a worktree created within 30 minutes. Slow bootstrap or decision waits can therefore cause a permission prompt. A missing or incorrect ID has the same effect.
+Write the task file first and supply the same absolute worktree path. A tree under `<repo>/.claude/worktrees/` (step 1) enters without a prompt. A tree anywhere else makes Claude Code ask for confirmation, which the allow-cycle-worktree hook cannot suppress. Never work around that prompt by relaunching or asking the user to `cd`.
 
 The move updates cwd, write access, workspace roots, CLAUDE.md, and settings. Report this line and continue into part 2:
 

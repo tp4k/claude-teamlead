@@ -12,7 +12,7 @@ This file is written once, at the end of planning: after the user's answers, the
 
 Before writing, look for anything `plan.md` leaves undecided that would change behavior or scope: a provisional assumption, a question in `questions.md` with no answer, an OPEN row in `$RUN/plan-triage.md` that no `design:` or numbered answer settles. A technical detail the implementer resolves within the spec is not one of these.
 
-If you find one, do not write or change this file. Write the questions to `$RUN/plan-human-questions.md` instead, replacing any earlier batch there (its answers are already in `plan.md`), so the user decides them on a card. Then return `PLAN_HUMAN_BLOCKED questions=<n>`.
+If you find one, do not write or change this file. Write the questions to `$RUN/plan-human-questions.md` instead, replacing any earlier batch there (its answers are already in `questions.md` and `plan.md`), so the user decides them on a card. Then return `PLAN_HUMAN_BLOCKED questions=<n>`.
 
 ```
 1. <the question, in plain words>

@@ -187,7 +187,7 @@ Read `plan.md` and affected briefs. Read the validation file when your prompt na
 4. Incorporate every `Answers:` decision wherever the plan asserts the old assumption. Update `## Decisions taken`, the relevant spec material, acceptance criteria, and affected briefs. Preserve quoted source wording. Record a conflicting user decision as an explicit amendment rather than silently rewriting a quotation. State closed behavioral decisions as facts, not conditional choices; retain their authority and applicability in Spec and discretionary mechanisms in Reuse and scope. Preserve unresolved assumptions. Apply the same distinction to configured autopilot decisions.
 5. If an answer changes nothing, leave the plan unchanged. Log `answer <n>: no plan change — <why it was already covered>`. Examples include `go` or acceptance of a recommendation already stated in the plan.
 6. Check every new path with `ls` or Glob before citing it.
-7. Append `## Fix log` to `plan.md`. Record `claim → correction` for each finding. Record `scope: chose <letter> → <what you dropped or folded>` for each scope decision. Record `answer <n>: <decision> → <change or no-change reason>` for each answer.
+7. Append `## Fix log` to `plan.md`. Record `claim → correction` for each finding. Record `scope: chose <letter> → <what you dropped or folded>` for each scope decision. Record `answer <n>: <decision> → <change or no-change reason>` for each answer, a `late:` line included; it replaces the earlier answer it names.
 8. End the Fix log with the routing line below. Return the same line after completing all writes.
 
 ```

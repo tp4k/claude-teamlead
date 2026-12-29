@@ -810,7 +810,8 @@ def build_prompt(ctx: dict) -> str:
             "answer settles something the task left open or states differently, "
             "grade against the answer. The questions themselves, and the option "
             "the run recommended, are deliberately not in this package — only "
-            "what the user chose."
+            "what the user chose. A `late:` line came last and replaces the "
+            "earlier answer it names."
         )
         add("")
         add(

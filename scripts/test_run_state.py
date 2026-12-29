@@ -204,24 +204,48 @@ def case_late_decisions(tmp: Path) -> None:
         "plan.md": PLAN + "\n## Fix log\nx → y\nPLAN_FIXED fixed=1 new_paths=no\n",
         "questions.md": ANSWERED, "plan-validation.md": VALID, late: batch}
     run = mkrun(tmp / "a", files)
-    rewrite_after(run / late, run / "plan.md")
     expect("unanswered → ask", run, "6d", "undecided questions", 1)
-    (run / late).write_text(batch + "\n## Answers\n1. recommendation accepted\n")
-    rewrite_after(run / late, run / "plan.md")
-    expect("answered → a second Fix round despite the Fix log", run, "6b", late, 0)
+    (run / late).write_text(batch + "state: answered\n")
+    expect("answered → a second Fix round despite the Fix log", run, "6b",
+           "late decisions", 0)
+    # The planner died after its first edit: plan.md is newer, nothing is finished.
     rewrite_after(run / "plan.md", run / late)
+    expect("…and still owed after an interrupted one", run, "6b", "late decisions", 0)
+    (run / late).write_text(batch + "state: answered\nstate: folded\n")
     expect("folded → the writer again", run, "6d", "writer", 0)
     (run / "plan-human.md").write_text("# The plan\n")
-    rewrite_after(run / "plan-human.md", run / late)
-    expect("written → approval", run, "6d", "approval outstanding", 1)
-    rewrite_after(run / late, run / "plan.md")
-    expect("a change asked for at the hold → Fix round", run, "6b", late, 0)
-    rewrite_after(run / "plan.md", run / late)
-    expect("…then the old human plan is outdated", run, "6d", "outdated", 0)
+    expect("…even when an earlier plan-human.md exists", run, "6d", "outdated", 0)
+    (run / late).write_text(batch + "state: folded\nstate: done\n")
+    rewrite_after(run / late, run / "plan-human.md")
+    expect("done → approval, though plan-human.md did not have to change", run,
+           "6d", "approval outstanding", 1)
+    (run / late).write_text("Drop the CSV export.\nstate: answered\n")
+    expect("a change asked for at the hold → Fix round", run, "6b", "late", 0)
     auto = json.loads(config()) | {"autopilot": True}
-    run = mkrun(tmp / "b", files | {"config.json": json.dumps(auto)})
-    rewrite_after(run / late, run / "plan.md")
-    expect("autopilot settles them itself", run, "6d", "take the recommendations", 0)
+    expect("autopilot settles them itself", mkrun(tmp / "b", files | {
+        "config.json": json.dumps(auto)}), "6d", "take the recommendations", 0)
+    off = mkrun(tmp / "c", files | {"config.json": config(),
+                                    late: batch + "state: folded\n",
+                                    "briefs/impl-ws1-r1.md": BRIEF})
+    expect("human plan off: folded is enough", off, "7", "implementer", 0)
+
+
+def case_pass_two_findings_come_before_the_human_plan(tmp: Path) -> None:
+    fixed = PLAN + "\n## Fix log\nx → y\nPLAN_FIXED fixed=1 new_paths=yes\n"
+    files: dict[str, str | None] = {
+        "config.json": config(humanReadablePlan="pause"), "task.md": TASK,
+        "plan.md": fixed, "questions.md": ANSWERED, "plan-validation.md": NEEDS_FIX}
+    run = mkrun(tmp / "a", files)
+    rewrite_after(run / "plan-validation.md", run / "plan.md")
+    expect("pass 2 found errors → Fix round before the writer", run, "6c",
+           "Fix mode", 0)
+    # Pass 2 named a cut, which is logged; a late Fix round then touches plan.md.
+    run = mkrun(tmp / "b", files | {"plan-validation.md": SCOPE_CUT})
+    rewrite_after(run / "plan-validation.md", run / "plan.md")
+    expect("a cut pass 2 named → the writer, not the relay", run, "6d", "writer", 0)
+    (run / "plan.md").write_text(fixed.replace("new_paths=yes", "new_paths=no"))
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("…and a later Fix round does not reopen it", run, "6d", "writer", 0)
 
 
 def case_open_design_rows_are_asked(tmp: Path) -> None:
@@ -237,8 +261,9 @@ def case_open_design_rows_are_asked(tmp: Path) -> None:
                                             "design: keep one queue\n"}),
         "6b", "design: keep one queue", 0)
     auto = json.loads(config()) | {"autopilot": True}
-    r = state(mkrun(tmp / "c", files | {"config.json": json.dumps(auto)}))
-    check("autopilot does not stop for them", "step: 6 " not in r.stdout, r.stdout)
+    expect("autopilot decides them itself, and says so", mkrun(
+        tmp / "c", files | {"config.json": json.dumps(auto)}),
+        "6", "take the one you recommend", 0)
 
 
 def case_design_fold_before_validation(tmp: Path) -> None:
@@ -1245,6 +1270,7 @@ CASES = [
     case_human_plan_comes_last,
     case_open_design_rows_are_asked,
     case_late_decisions,
+    case_pass_two_findings_come_before_the_human_plan,
     case_design_fold_before_validation,
     case_autopilot_skips_user_stops_on_resume,
     case_needs_fix_without_fix_log,

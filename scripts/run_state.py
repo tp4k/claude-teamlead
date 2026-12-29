@@ -664,10 +664,14 @@ def pass_two_cut(r: Run) -> str:
     return scope_cut(r) if last_fix_added_paths(r) else ""
 
 
+def cut_row(cut: str) -> str:
+    return f"- plan-validation.md (pass 2): scope cut named, not asked — {cut}"
+
+
 def log_cut(r: Run, cut: str) -> None:
     """Append a pass-2 scope cut to decisions-log.md, once."""
     log = r.run / "decisions-log.md"
-    row = f"- plan-validation.md (pass 2): scope cut named, not asked — {cut}"
+    row = cut_row(cut)
     existing = log.read_text(errors="replace") if log.exists() else ""
     if row not in existing:
         head = existing if existing else "# Decisions log\n\n"
@@ -712,30 +716,41 @@ def pass_two_owed(r: Run) -> bool:
 LATE_QUESTIONS = "plan-human-questions.md"
 
 
-def newer(r: Run, name: str, than: str) -> bool:
-    """Whether `name` exists and was written after `than`, or `than` is absent."""
-    a, b = r.run / name, r.run / than
-    if not a.exists():
-        return False
-    return not b.exists() or a.stat().st_mtime_ns > b.stat().st_mtime_ns
+def late_state(r: Run) -> str:
+    """How far the current late batch got: open, answered, folded or done.
+
+    Written down by the coordinator, never inferred from file times: a planner
+    that died halfway through a Fix round has touched plan.md too, and a change
+    the plan already covered leaves plan-human.md rightly untouched.
+    """
+    if not (r.run / LATE_QUESTIONS).exists():
+        return "done"
+    states = re.findall(r"^state: (answered|folded|done)\s*$",
+                        r.text(LATE_QUESTIONS), re.M)
+    return states[-1] if states else "open"
 
 
 def late_decisions_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     """Step 6d decisions that are not in the plan yet: asked late, or answered late.
 
-    They have their own file because questions.md is already answered by then,
-    and `## Fix log` already present: neither could show a new round is owed.
+    questions.md is already answered by then, and `## Fix log` already present,
+    so neither could show that a new round is owed.
     """
-    if not newer(r, LATE_QUESTIONS, "plan.md"):
-        return None
-    if "## Answers" not in r.text(LATE_QUESTIONS):
+    late = late_state(r)
+    if late == "open":
         auto = autopilot(r)
         how = "take the recommendations" if auto else "ask them as cards, as in step 6"
-        return ("6d", "the plan still has undecided questions", f"{how}, then "
-                f"append ## Answers to $RUN/{LATE_QUESTIONS}", not auto)
-    return ("6b", "late decisions not in the plan", "spawn a fresh opus planner in Fix "
-            f"mode (brief F) folding the ## Answers of $RUN/{LATE_QUESTIONS}. Use its "
-            "completion result: plan.md may still end in an earlier PLAN_FIXED", False)
+        return ("6d", "the plan still has undecided questions", f"$RUN/{LATE_QUESTIONS}"
+                f": {how}, record each as a `late:` line under ## Answers in "
+                f"$RUN/questions.md, then append `state: answered` to "
+                f"{LATE_QUESTIONS}", not auto)
+    if late == "answered":
+        return ("6b", "late decisions not in the plan", "spawn a fresh opus planner in "
+                "Fix mode (brief F) folding the last `late:` lines of $RUN/questions.md"
+                ". Use its completion result: plan.md may still end in an earlier "
+                f"PLAN_FIXED. Then append `state: folded` to $RUN/{LATE_QUESTIONS}",
+                False)
+    return None
 
 
 def human_plan_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
@@ -743,13 +758,13 @@ def human_plan_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     human = options(r).get("humanReadablePlan")
     if human not in ("generate", "pause"):
         return None
-    if (not (r.run / "plan-human.md").exists()
-            or newer(r, LATE_QUESTIONS, "plan-human.md")):
+    if not (r.run / "plan-human.md").exists() or late_state(r) != "done":
         return ("6d", "human-readable plan missing or outdated",
                 f"humanReadablePlan={human}: the plan is settled, so spawn "
                 "teamlead:writer for $RUN/plan-human.md (brief H), or wait for it if "
-                "it is already running. If it returns PLAN_HUMAN_BLOCKED, settle its "
-                "questions first (step 6d)", False)
+                "it is already running. Then append `state: done` to $RUN/"
+                f"{LATE_QUESTIONS} if that file exists. If it returns "
+                "PLAN_HUMAN_BLOCKED, settle its questions first (step 6d)", False)
     approved = re.search(r"^plan: approved", r.text("questions.md"), re.M)
     if human == "pause" and not approved:
         return ("6d", "plan approval outstanding", "humanReadablePlan=pause: show the "
@@ -790,7 +805,15 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
     late_cut = "" if chosen_cut else pass_two_cut(r)
     if late_cut:
         log_cut(r, late_cut)
-    asked = "" if autopilot(r) else relay_owed(r, q, ask_cut=not late_cut)
+    # A later Fix round makes plan.md the newer file again; the log remembers
+    # that pass 2 named this cut, so it is not mistaken for an unasked one.
+    logged = cut_row(scope_cut(r)) in r.text("decisions-log.md")
+    if autopilot(r) and open_design_rows(r, q):
+        return (6, "OPEN design findings undecided", "autopilot: for each OPEN row of "
+                "plan-triage.md write its options and take the one you recommend. "
+                "Append each choice to questions.md's ## Answers as a `design:` line",
+                False)
+    asked = "" if autopilot(r) else relay_owed(r, q, not (late_cut or logged))
     if asked:
         return (6, "user relay outstanding", "send the ONE relay turn: plan summary "
                 "and the plan-triage counts as text, then ONE AskUserQuestion call — "

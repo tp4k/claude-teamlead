@@ -2137,6 +2137,21 @@ def case_an_answer_can_leave_nothing_to_code(tmp: Path) -> None:
               r.kinds() == ["teamlead:planner"], r.detail())
 
 
+def case_a_blank_rework_cause_is_still_dispatched(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    brief = w.run / "briefs" / "impl-ws1-r5.md"
+    brief.write_text(brief.read_text() + "\nrework cause:   \n")
+    w.put("gate-replan-r4.md", "Causes.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    sent = json.loads(w.read("next-state.json")).get("dispatch", {})
+    check("a rework brief with a blank cause is dispatched and remembered",
+          r.kinds() == ["teamlead:implementer"] and "Traceback" not in r.detail()
+          and any("implementer-ws1-r5" in p for p in sent.get("expects", [])),
+          r.detail())
+
+
 def case_a_brief_the_planner_added_is_coded_too(tmp: Path) -> None:
     w = World(tmp, streams=2, cap=75)
     all_approved(w)
@@ -3126,6 +3141,7 @@ CASES = [
     case_no_gate_retry_over_unverified_rework,
     case_a_refused_retry_forgets_no_running_implementer,
     case_an_answer_can_leave_nothing_to_code,
+    case_a_blank_rework_cause_is_still_dispatched,
     case_a_brief_the_planner_added_is_coded_too,
     case_a_dead_gate_triage_reopens_no_docs_fix,
     case_the_replan_line_must_be_the_last,

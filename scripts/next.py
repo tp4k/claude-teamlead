@@ -1745,7 +1745,7 @@ def record_rework(router: Router, plan: Plan) -> None:
         if not m or m.group(3) == "1" or m.group(1) in seen:
             continue
         brief = router.r.brief(int(m.group(2)), int(m.group(3)))
-        cause = re.search(r"^rework cause:\s*(.+)$", brief.read_text(), re.M)
+        cause = re.search(r"^rework cause:[ \t]*(\S.*)$", brief.read_text(), re.M)
         run_metrics.event(router.run, "rework", m.group(1), cause.group(1) if cause
                           else "review finding; detailed attribution unavailable",
                           brief.name)

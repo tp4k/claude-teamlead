@@ -57,7 +57,7 @@ COMMIT_LIST_CAP = 20
 # opinion; its `## Answers` are the user's and ship separately as answers.md.
 SELF_REPORT_RE = re.compile(
     r"^(?:plan|plan-validation|final-report|questions)\.md$"
-    r"|^(?:implementer|verifier|triage)-"
+    r"|^(?:implementer|verifier|triage|gate-replan)-"
     r"|^review-r\d"
 )
 # The triage file's two lists the Codex final gate re-judges, and the file the
@@ -808,8 +808,9 @@ def build_prompt(ctx: dict) -> str:
             "answer settles something the task left open or states differently, "
             "grade against the answer. The questions themselves, and the option "
             "the run recommended, are deliberately not in this package — only "
-            "what the user chose. A `late:` line came last and replaces the "
-            "earlier answer it names."
+            "what the user chose. A `late:` line replaces the earlier answer it "
+            "names. A `replan <K>:` line came later still, at gate K, and replaces "
+            "whatever it says it does."
         )
         add("")
         add(
@@ -1014,6 +1015,19 @@ def build_prompt(ctx: dict) -> str:
         "Separate newly exposed defects, faulty plan assumptions, untouched "
         "pre-existing "
         "behavior and optional improvements, comparing against the review base."
+    )
+    add(
+        "Finish the whole change. A blocker found early is not a reason to stop: "
+        "keep going until every changed file and every check below has been "
+        "covered, because a defect left for the next review costs a full rework "
+        "round. For each confirmed defect, name its class in a few words, then "
+        "search the change and the code it touches for the same mistake: sibling "
+        "branches, the other callers, parallel implementations, the create, update "
+        "and retry paths. List every location that has it in that row's claim, but "
+        "only locations that deserve the same verdict share a row: what this change "
+        "broke or exposed, older defects in a part it rewrote, and older defects it "
+        "did not touch are three separate rows. Say in `## Verified for this "
+        "review` which siblings you checked and found sound."
     )
     add(
         "Compatibility claims need executable evidence from the actual supported "

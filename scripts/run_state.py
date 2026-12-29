@@ -22,6 +22,7 @@ Exit codes, so a resume is one command and a branch:
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -757,8 +758,11 @@ def pass_two_owed(r: Run) -> bool:
 
     Pass 2 re-checks facts on the fixed plan only, and only the paths that round
     introduced are unchecked, so it is owed when plan.md is newer than the
-    validation and the last `PLAN_FIXED` line says `new_paths=yes`.
+    validation and the last `PLAN_FIXED` line says `new_paths=yes`. Once
+    implementers report, later edits (living sections, a gate re-plan) owe none.
     """
+    if implementing(r):
+        return False
     plan, pv = r.run / "plan.md", r.run / "plan-validation.md"
     try:
         if plan.stat().st_mtime_ns <= pv.stat().st_mtime_ns:
@@ -918,6 +922,156 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
 GATED_ROLES = ("planner", "plan-validator", "implementer")
 
 
+# Code rework at gates 4, 8, 12, … is re-planned by root cause before it is coded.
+REPLAN_EVERY = 4
+
+
+def newest_gate(r: Run) -> tuple[int, int]:
+    """(number, start time in ns) of the newest gate next.py recorded, or zeros."""
+    try:
+        gates = json.loads(r.text("next-state.json"))["gates"]
+        k = max(int(n) for n in gates)
+        return k, int(gates[str(k)].get("started_ns", 0))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 0, 0
+
+
+TRIAGE_VERDICTS = ("APPROVED", "APPROVED_WITH_NOTES", "NEEDS_REWORK",
+                   "NEEDS_DECISION", "STOP")
+TRIAGE_FIELD = re.compile(r"^[ \t#*_`]*verdict[ \t*_`]*:(.*)$", re.I | re.M)
+# The value alone, or followed by routing metadata (`rows=5 …`) or a `(note)`.
+TRIAGE_VALUE = re.compile(rf"[ \t*_`]*({'|'.join(TRIAGE_VERDICTS)})[*_`]*"
+                          r"(?:[ \t]+(?:\w+=|\().*)?[ \t]*", re.I)
+
+
+def triage_verdict(path: Path) -> str:
+    """A finished triage's verdict; "" for a missing, cut-off or undecided one.
+
+    Every `Verdict:` line must hold one verdict, and all of them the same one:
+    `A | B`, `A or B` and two lines that differ decide nothing.
+    """
+    text = path.read_text(errors="replace") if path.exists() else ""
+    found: set[str] = set()
+    for field in TRIAGE_FIELD.findall(text):
+        value = TRIAGE_VALUE.fullmatch(field)
+        if not value or "|" in field:
+            return ""
+        found.add(value.group(1).upper())
+        note = re.sub(r"\w+=\S*", "", field).upper()  # a path may say "stop"
+        found.update(w for w in re.findall(r"[A-Z]+(?:_[A-Z]+)*", note)
+                     if w in TRIAGE_VERDICTS)
+    return found.pop() if len(found) == 1 else ""
+
+
+def replan_answers(questions: str) -> list[tuple[int, str]]:
+    """The user's scope answers, oldest first: the gate and the `replan <K>:` line.
+
+    One gate can have several, since its re-plan may ask again.
+    """
+    return [(int(k), line) for line, k in re.findall(
+        r"^(replan (\d+): *\S.*)$", given_answers(questions), re.M)]
+
+
+def replan_answered(r: Run, k: int) -> bool:
+    """Whether the user answered the scope question of gate K's re-plan."""
+    return any(g == k for g, _ in replan_answers(r.text("questions.md")))
+
+
+# How next.py opens the rework brief it writes itself. Only the opening counts: a
+# triage's brief may quote the words.
+ROUTER_BRIEF = re.compile(
+    r"# Implementer brief — WS-\d+ — round \d+\n\n"
+    r"Rework after the verification gate of round \d+\. Written by next\.py;")
+
+
+def router_written(brief: Path) -> bool:
+    """Whether next.py wrote this rework brief itself, after a failed verification."""
+    return brief.exists() and bool(
+        ROUTER_BRIEF.match(brief.read_text(errors="replace")))
+
+
+def gate_rework(r: Run, ws: int, rnd: int, started: int) -> bool:
+    """Whether code round `rnd` is a gate's, not next.py's or the stream triage's.
+
+    A stream triage's NEEDS_REWORK is code unless the round has a docs brief. Its
+    NEEDS_DECISION can need none, so an older one than the gate wrote no brief.
+    shortcut: a newer one without a brief claims the gate's next brief, which then
+    skips that re-plan; record the brief's writer if that turns up in real runs.
+    """
+    tri = r.phase_file("triage", ws, rnd - 1)
+    said = verdict(tri) if tri else ""
+    docs = r.run / "briefs" / f"docs-ws{ws}-r{rnd - 1}.md"
+    stream = (tri is not None and (said == "NEEDS_REWORK" or (
+                  said == "NEEDS_DECISION" and tri.stat().st_mtime_ns > started))
+              and not docs.exists()
+              and not (r.run / f"docs-fix-ws{ws}-r{rnd - 1}.md").exists())
+    return not stream and not router_written(r.brief(ws, rnd))
+
+
+def stream_docs(r: Run, ws: int, rnd: int, started: int) -> bool:
+    """Whether the unwritten docs brief of `rnd` is the stream triage's.
+
+    Streams settle before a gate starts, so only a triage newer than it is open.
+    """
+    tri = r.phase_file("triage", ws, rnd)
+    return (tri is not None and tri.stat().st_mtime_ns > started
+            and verdict(tri) in ("NEEDS_REWORK", "NEEDS_DECISION")
+            and not (r.run / f"docs-fix-ws{ws}-r{rnd}.md").exists())
+
+
+def replan_owed(r: Run) -> tuple[int, str]:
+    """(gate, what) the newest gate still needs before its rework is coded.
+
+    `triage`: its triage is missing or has no verdict, so a brief may be half of
+    one. The rest is the root-cause re-plan. `plan`: the planner has not reported.
+    `replan`: the user answered its scope question. `ask`: that question is open.
+    `line`: the report does not end in its routing line. "": nothing is owed.
+    Commits prove nothing here, since a coordinator-fix moves HEAD too; an
+    implementer report newer than the gate does. A brief of a stream triage or
+    of next.py is whole and no gate's rework: nothing is owed for it, and its
+    report does not say that the gate's own rework was coded.
+    """
+    k, started = newest_gate(r)
+    coded = any(
+        (rep := r.report(ws, rnd)) is not None and rep.stat().st_mtime_ns > started
+        and gate_rework(r, ws, rnd, started)
+        for ws in r.roster for rnd in range(1, r.round_of(ws) + 1))
+    decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
+    pending = [(ws, r.round_of(ws)) for ws in r.roster
+               if r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None]
+    from_gate = any(gate_rework(r, ws, rnd, started) for ws, rnd in pending)
+    if k and not decided:
+        return k, "" if coded or (pending and not from_gate) else "triage"
+    out = r.run / f"gate-replan-r{k}.md"
+    # Either verdict asks for code only with a brief, which a re-plan may have
+    # deleted since: rework can be docs-only, and a decision can need none.
+    rework = decided in ("NEEDS_REWORK", "NEEDS_DECISION") and (
+        out.exists() or from_gate)
+    if not k or k % REPLAN_EVERY or not rework:
+        return k, ""
+    if not out.exists():
+        return k, "" if coded else "plan"
+    last = r.text(out.name).rstrip().rpartition("\n")[2].rstrip()
+    if last == "SCOPE_CHANGE: no":
+        return k, ""
+    if last != "SCOPE_CHANGE: yes":
+        return k, "line"
+    asked = r.run / "questions.md"
+    answered = (replan_answered(r, k)
+                and asked.stat().st_mtime_ns > out.stat().st_mtime_ns)
+    return k, "replan" if answered else "ask"
+
+
+def replan_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
+    k, what = replan_owed(r)
+    if not what:
+        return None
+    label = ("triage unfinished" if what == "triage" else
+             "re-plan by root cause outstanding")
+    return ("10a", f"gate {k} {label}",
+            f"run next.py {r.run}, which prints what it still needs", what == "ask")
+
+
 def spawn_gap(r: Run, role: str) -> tuple[int | str, str, str, bool] | None:
     """What the run still owes before `role` may be spawned, or None.
 
@@ -940,7 +1094,9 @@ def spawn_gap(r: Run, role: str) -> tuple[int | str, str, str, bool] | None:
     gap = cycle_gap(r)
     if gap or role == "planner":
         return gap
-    return plan_written_gap(r) if role == "plan-validator" else plan_next(r)
+    if role == "plan-validator":
+        return plan_written_gap(r)
+    return plan_next(r) or replan_gap(r)
 
 
 FOLLOWUP_OF = re.compile(r"^followup-of:\s*(\S.*)$", re.M)
@@ -1007,6 +1163,13 @@ def main(argv: list[str]) -> int:
             print(stream_line(r, ws))
         # Wave order matters, but a stream's own gap is what a resume acts on, so
         # take the lowest-numbered stream that is not finished and act there.
+        # From the first gate on, only next.py knows what is owed: gates, their
+        # triage and re-plans are not in any stream's files.
+        if newest_gate(r)[0]:
+            print("step: 10a — final gate loop")
+            print(f"next: run next.py {run}: it waits for whatever is still running; "
+                  "add --redo only when the agent or review it names is gone")
+            return 0
         pending = [s for ws in r.roster if (s := stream_next(r, ws))]
         if not pending:
             print("step: 11 — every workstream approved")

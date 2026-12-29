@@ -58,7 +58,7 @@ This heading must bound the answers block.
 """
 
 SECOND_ROUND = QUESTIONS + """
-## Answers
+## Answers — round 2 (after wave 1)
 
 2. defer the reparent to a follow-up run
 """

@@ -704,6 +704,18 @@ def case_implementer_files_use_the_ws_name(tmp: Path) -> None:
     brief = w2.read("briefs/review-r1-code.md")
     check("settled-ws1-r1.md reaches the reviewer brief and wins over settled-r1.md",
           "SETTLED-WS-NAME" in brief and "SETTLED-LEGACY" not in brief, brief[-600:])
+    w3 = World(tmp / "answers")
+    w3.pin_base()
+    w3.put("questions.md", "No open questions.\n\n## Answers\nFIRST-ROUND\n\n"
+                           "## Notes\nA-NOTE\n\n## Answers (6d hold)\nSECOND-ROUND\n")
+    w3.report(1, 1, [w3.commit("work")])
+    w3.verifier(1, 1)
+    w3.mutation(1, 1)
+    w3.step()
+    brief = w3.read("briefs/review-r1-code.md")
+    check("without a settled file, every round of answers reaches the reviewer",
+          "FIRST-ROUND" in brief and "SECOND-ROUND" in brief
+          and "A-NOTE" not in brief, brief[-600:])
 
 
 def case_implementer_and_reviewer_prompts_have_no_run(tmp: Path) -> None:

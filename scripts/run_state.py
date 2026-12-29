@@ -499,6 +499,12 @@ def autopilot(r: Run) -> bool:
     return paths.read_json(r.run / "config.json").get("autopilot") is True
 
 
+# Coordinators note the round in the heading: `## Answers (6d hold)`, `## Answers —
+# round 2`. `## Answers pending` is not an answer.
+ANSWERS = re.compile(r"^## Answers(?: +[(—–-][^\n]*)?[ \t]*$(.*?)(?=^## |\Z)",
+                     re.M | re.S)
+
+
 def recommended_labels(q: str) -> dict[str, str]:
     """Question number → its recommended option's label, from questions.md.
 
@@ -508,7 +514,7 @@ def recommended_labels(q: str) -> dict[str, str]:
     """
     labels: dict[str, str] = {}
     num, options = "", {}
-    for ln in q.partition("## Answers")[0].splitlines():
+    for ln in ANSWERS.split(q)[0].splitlines():
         if m := re.match(r"(\d+)\.\s", ln):
             num, options = m.group(1), {}
         elif m := re.match(r"\s+([a-z])\)\s+(.+)", ln):
@@ -565,8 +571,7 @@ def fold_owed(r: Run, q: str) -> str:
     confirmed = int(counts[-1]) if counts else 0
     owed = [f"{confirmed} CONFIRMED design row(s)"] if confirmed else []
     labels = recommended_labels(q)
-    answers = q.partition("## Answers")[2]
-    for ln in (raw.strip() for raw in answers.splitlines()):
+    for ln in (raw.strip() for raw in given_answers(q).splitlines()):
         if ln.startswith("design:") and not ln.lower().endswith(
                 "recommendation accepted"):
             owed.append(ln)
@@ -619,7 +624,7 @@ def plan_written_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
 
 def given_answers(q: str) -> str:
     """The text of every `## Answers` section, without the sections between them."""
-    return "\n".join(re.findall(r"^## Answers(.*?)(?=^## |\Z)", q, re.M | re.S))
+    return "\n".join(body.strip() for body in ANSWERS.findall(q))
 
 
 def implementing(r: Run) -> bool:
@@ -657,14 +662,13 @@ def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
     the same batch; a cut is a real decision, so it holds even with no questions.
     """
     owed = []
-    if "## Answers" not in q and "No open questions." not in q:
+    if not ANSWERS.search(q) and "No open questions." not in q:
         owed.append("one card per CONFIRMED design choice, then one per question "
                     "in questions.md")
     # The batches of four can split here too, with only the first one answered.
-    asked, answered, _ = q.partition("## Answers")
-    left = (set(re.findall(r"^(\d+)\.\s", asked, re.M))
+    left = (set(re.findall(r"^(\d+)\.\s", ANSWERS.split(q)[0], re.M))
             - set(re.findall(r"^(\d+)\. +\S", given_answers(q), re.M)))
-    if answered and left and not implementing(r):
+    if ANSWERS.search(q) and left and not implementing(r):
         owed.append("one card per question of questions.md still unanswered "
                     f"({', '.join(sorted(left, key=int))})")
     if rows := open_design_rows(r, q):
@@ -830,7 +834,7 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
     if gap:
         return gap
     q = r.text("questions.md")
-    if "adr_conflict=yes" in q and "## Answers" not in q:
+    if "adr_conflict=yes" in q and not ANSWERS.search(q):
         return (5, "ADR conflict", "HALT per references/adr-workflow.md: name the ADR "
                 "and clause and ask the user. Do not dispatch", True)
     gap = design_gap(r)

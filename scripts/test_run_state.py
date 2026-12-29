@@ -27,7 +27,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from run_state import Run, spawn_gap
+from run_state import Run, plan_next, spawn_gap
 
 RUN_STATE = Path(__file__).resolve().parent / "run_state.py"
 
@@ -320,6 +320,24 @@ def case_open_design_rows_are_asked(tmp: Path) -> None:
                                             "## Answers\n2. keep\n"
                                             "design: OPEN 1, C2 — one queue\n"}),
         "6b", "design: OPEN 1, C2", 0)
+    expect("a section merely named like ## Answers settles nothing", mkrun(
+        tmp / "l", files | {"questions.md": asked.replace(
+            "## Answers", "## Answers pending") + "1. up\n2. keep\n"
+            "design: OPEN 1, C2 — one queue\n"}),
+        "6", "then one per question in questions.md; and one card per OPEN row", 1)
+    expect("a heading noting its round counts", mkrun(
+        tmp / "m", files | {"questions.md": asked + "1. up\n\n"
+                                            "## Answers (6d hold)\n2. keep\n\n"
+                                            "## Answers — round 3\n"
+                                            "design: OPEN 1, C2 — one queue\n"}),
+        "6b", "design: OPEN 1, C2", 0)
+    noted = mkrun(tmp / "n", files | {
+        "questions.md": asked + "1. up\n2. keep\ndesign: OPEN 1, C2 — one queue\n\n"
+                                "## Notes\n3. an example\ndesign: a stale idea\n"})
+    action = str((plan_next(Run(noted)) or ("", "", ""))[2])
+    check("the Fix round is given the answers and not the notes after them",
+          "2. keep" in action and "example" not in action and "stale" not in action,
+          action)
     expect("a CONFIRMED finding's answer settles no OPEN row", mkrun(
         tmp / "f", files | {"questions.md": "No open questions.\n\n## Answers\n"
                                             "design: open the queue lazily\n"

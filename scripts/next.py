@@ -313,10 +313,8 @@ class Router:
         if own:
             return (own.read_text(errors="replace") + "\n"
                     + current_brief.decision_text(self.run))
-        m = re.search(r"^##\s+Answers\s*$(.*?)(?=^##\s|\Z)",
-                      self.r.text("questions.md"), re.M | re.S)
-        answers = m.group(1).strip() if m else ""
-        return answers + "\n" + current_brief.decision_text(self.run)
+        answers = run_state.given_answers(self.r.text("questions.md"))
+        return answers.strip() + "\n" + current_brief.decision_text(self.run)
 
     @staticmethod
     def section_commands(brief: Path, text: str, sec: re.Match[str]) -> list[BriefCmd]:

@@ -64,7 +64,6 @@ SELF_REPORT_RE = re.compile(
 # ledger writer appends to mid-run (`references/deferred-work-ledger.md`).
 NOTE_SECTIONS = ("## Demoted to Notes", "## Notes for the user")
 DEFERRED_ROWS_FILE = "deferred-rows.md"
-ANSWERS_RE = re.compile(r"^## Answers$(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 MD_REF_RE = re.compile(r"([\w.+-]+\.md)\b")
 # A run that closes an earlier review: delegate step 3 writes `followup-of:` to
 # task.md, naming the review-followup.md that codex-review step 4 wrote.
@@ -558,8 +557,7 @@ def user_answers(run_dir: Path | None) -> str:
     questions = run_dir / "questions.md"
     if not questions.is_file():
         return ""
-    blocks = ANSWERS_RE.findall(questions.read_text(errors="replace"))
-    body = "\n\n".join(b.strip() for b in blocks if b.strip())
+    body = run_state.given_answers(questions.read_text(errors="replace")).strip()
     return f"# Answers\n\n{body}\n" if body else ""
 
 

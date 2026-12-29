@@ -19,6 +19,10 @@ agent is spawned — and it can only protect a run if the copy that loaded has i
 which is why it refuses rather than warns: a warning printed by the *right* copy
 today is the one a future stale copy never prints.
 
+One case is not ambiguous. A plugin given with `claude --plugin-dir <path>` takes
+precedence, and Claude Code does not load the installed copies of that name. So
+the check passes when the session was started with that flag naming this copy.
+
 `$TEAMLEAD_PLUGIN_SEARCH_DIRS` (os.pathsep-separated) replaces the default
 search directory; the test suite uses it to stay off the real `~/.claude`.
 """
@@ -26,6 +30,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -76,6 +82,34 @@ def other_copies(root: Path, search: list[Path]) -> list[Path]:
     return found
 
 
+def session_command() -> str:
+    """The command line that started this Claude Code session, or "" if unknown."""
+    pid = os.environ.get("CLAUDE_PID", "")
+    if not pid.isdigit():
+        return ""
+    try:
+        r = subprocess.run(["ps", "-ww", "-o", "args=", "-p", pid],
+                           capture_output=True, text=True, errors="replace",
+                           check=False, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip()
+
+
+def named_by_flag(root: Path, command: str) -> bool:
+    """Whether `command` passes `root` itself to --plugin-dir, as an absolute path.
+
+    `ps` drops quoting, so a path with a space reads like a path and a prompt.
+    Only an absolute path without one, followed by a flag or nothing, is accepted.
+    """
+    # shortcut: a prompt quoting the flag with this copy's path also matches; read
+    # argv natively if that ever hides a stale copy.
+    given = re.findall(r"--plugin-dir[ =](/\S*)(?= +-|$)", command)
+    # realpath alone also resolves `<missing>/..`, which names no directory.
+    return any(os.path.isdir(p) and os.path.realpath(p) == os.path.realpath(root)
+               for p in given)
+
+
 def refusal(root: Path, copies: list[Path]) -> str:
     listed = "\n".join(f"  {c}" for c in copies)
     return (
@@ -87,7 +121,7 @@ def refusal(root: Path, copies: list[Path]) -> str:
         "not exist. Keep one copy there: move a worktree out with "
         "`git worktree move <path> <somewhere outside ~/.claude/skills>`, or "
         "remove it, and load a branch you are testing with "
-        "`claude --plugin-dir <path>` instead. Then start a new session — the "
+        "`claude --plugin-dir <absolute path>` instead. Then start a new session — the "
         "skills a session loaded do not change under it."
     )
 
@@ -96,7 +130,9 @@ def check() -> str | None:
     """The refusal text when this plugin is shadowed, else None."""
     root = paths.plugin_root()
     copies = other_copies(root, search_dirs())
-    return refusal(root, copies) if copies else None
+    if not copies or named_by_flag(root, session_command()):
+        return None
+    return refusal(root, copies)
 
 
 def main() -> int:

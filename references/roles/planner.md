@@ -181,14 +181,16 @@ For review-follow-up tasks, record explicit fix, decline, and defer choices with
 
 Read `plan.md` and affected briefs. Read the validation file when your prompt names validator findings. Read `questions.md` and `plan-triage.md` when your prompt names answers or confirmed design findings. The validator's first pass runs beside the design review, before the user relay, so one Fix round normally folds the validator's findings, the answers, the confirmed design findings and the scope decision together. A second Fix round is unusual.
 
+Before any other edit, mark the round as open: replace every `PLAN_FIXED …` line in `plan.md` with a single line `PLAN_FIXING`, or append `## Fix log` with that line when there is none. If `PLAN_FIXING` is already there, an earlier round was cut off: check what it changed, finish it, and report `new_paths=yes`.
+
 1. Correct the findings named in your prompt in both `plan.md` and affected briefs. Validator findings require factual corrections. Do not redesign unrelated parts of the plan.
 2. Apply confirmed design findings when the prompt includes `Design findings:`. Incorporate the corrected design into affected workstreams, acceptance, dependencies, and briefs. Preserve settled user decisions.
 3. Apply a user-selected `Scope decision:` only to the extent of that cut. Fold or drop the named stream and delete obsolete briefs. Do not renumber surviving workstreams. Recheck their dependencies and `keep because:` lines. Preserve unrelated content byte for byte. If the cut removes a spec-required criterion, explain the impossibility in `## Fix log` instead of applying it partially.
 4. Incorporate every `Answers:` decision wherever the plan asserts the old assumption. Update `## Decisions taken`, the relevant spec material, acceptance criteria, and affected briefs. Preserve quoted source wording. Record a conflicting user decision as an explicit amendment rather than silently rewriting a quotation. State closed behavioral decisions as facts, not conditional choices; retain their authority and applicability in Spec and discretionary mechanisms in Reuse and scope. Preserve unresolved assumptions. Apply the same distinction to configured autopilot decisions.
 5. If an answer changes nothing, leave the plan unchanged. Log `answer <n>: no plan change — <why it was already covered>`. Examples include `go` or acceptance of a recommendation already stated in the plan.
 6. Check every new path with `ls` or Glob before citing it.
-7. Append `## Fix log` to `plan.md`. Record `claim → correction` for each finding. Record `scope: chose <letter> → <what you dropped or folded>` for each scope decision. Record `answer <n>: <decision> → <change or no-change reason>` for each answer, a `late:` line included; it replaces the earlier answer it names.
-8. End the Fix log with the routing line below. Return the same line after completing all writes.
+7. Add to `## Fix log` in `plan.md`. Record `claim → correction` for each finding. Record `scope: chose <letter> → <what you dropped or folded>` for each scope decision. Record `answer <n>: <decision> → <change or no-change reason>` for each answer, a `late:` line included; it replaces the earlier answer it names.
+8. Last of all, replace `PLAN_FIXING` with the routing line below, at the end of the Fix log. Return the same line after completing all writes.
 
 ```
 PLAN_FIXED fixed=<n> new_paths=<yes|no>
@@ -196,4 +198,4 @@ PLAN_FIXED fixed=<n> new_paths=<yes|no>
 
 Every later review grades against `plan.md`. An answer stored only in `questions.md` cannot correct the plan copied into a review package.
 
-Use `new_paths=yes` when a fix introduces paths, symbols, or components not checked by the validator. The coordinator then runs validator pass 2 on the fixed plan, which checks facts only and asks nothing. Use `new_paths=no` when adopting only the validator's stated corrections. A scope cut alone removes claims and uses `no`. Folding streams uses `yes` only if it introduces a new file scope or helper requiring a check.
+Use `new_paths=yes` when a fix introduces paths, symbols, or components not checked by the validator, or when your prompt says an earlier round's paths are still unchecked. The coordinator then runs validator pass 2 on the fixed plan, which checks facts only and asks nothing. Use `new_paths=no` when adopting only the validator's stated corrections. A scope cut alone removes claims and uses `no`. Folding streams uses `yes` only if it introduces a new file scope or helper requiring a check.

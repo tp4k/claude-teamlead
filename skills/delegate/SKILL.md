@@ -150,19 +150,18 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Use brief F with Answers:, Design findings:, and applicable Scope decision:.
     An accepted recommendation already present in the plan, with no validator finding, needs no Fix round.
     Wait: wait_for.py --timeout 240 --rewritten $RUN/plan.md --expect $RUN/plan.md PLAN_FIXED $RUN/plan.md
-    --rewritten rejects the old plan. --expect rejects stable gaps between intermediate edits. After timeout, execute the printed RETRY command with its original --baseline. A new dispatch must not reuse it.
-    This is the single Fix round (6d can add one); do not use it for a new design review.
+    --rewritten rejects the old plan. --expect rejects stable gaps between intermediate edits. After timeout, execute the printed RETRY command with its original --baseline. A new dispatch must not reuse it. Do not use this round for a new design review.
 6c. Validator pass 2 (brief V, pass 2): only when the Fix round returned new_paths=yes.
-    It re-checks facts on the fixed plan, asks nothing, and logs a `Smaller:` cut it names to $RUN/decisions-log.md.
+    It re-checks facts on the fixed plan, and asks nothing. run_state.py logs a `Smaller:` cut it names to $RUN/decisions-log.md; do not log it yourself.
     Wait: wait_for.py --timeout 240 --rewritten $RUN/plan-validation.md $RUN/plan-validation.md
     Apply upgraded input:, hot:, and public: tags for review selection.
     A validator may upgrade no to yes. Ignore any attempted downgrade and retain yes.
-    PLAN_NEEDS_FIX from pass 2 → one more Fix round (brief F, its findings) before 6d.
+    PLAN_NEEDS_FIX from pass 2 → one more Fix round (brief F, its findings; use the planner's completion result) before 6d.
 6d. HUMAN PLAN, once the plan is settled: humanReadablePlan!=off → dispatch teamlead:writer with brief H.
     Use its completion result. PLAN_HUMAN_BLOCKED → it left questions in $RUN/plan-human-questions.md. Ask them as in step 6
     (--autopilot takes the recommendations), then run the LATE ROUND, appending each `state:` line to that file:
       1. questions.md, under ## Answers: `late: <the decision in full; which earlier answer it replaces, if any>`. Then `state: answered`.
-      2. Brief F, by the planner's completion result, not --expect (plan.md may still end in an earlier PLAN_FIXED). Then `state: folded`.
+      2. Brief F, by the planner's completion result, not --expect. Then `state: folded`.
       3. 6c when due, then brief H unless humanReadablePlan=off. Once it returns PLAN_HUMAN, `state: done`.
     HOLD GATE: ask before implementation when any condition applies:
     humanReadablePlan=pause → the user requested it.
@@ -286,7 +285,7 @@ Inputs: $RUN/plan.md, $RUN/briefs/*.md, $RUN/repo.txt. Read $RUN/plan-validation
 Scope decision (only when the user took a cut): <the chosen option line, verbatim from ## Smaller / none>
 Answers (only when the user settled a question that touches the plan): <each as `n. <question, short> → <the answer, verbatim>`>
 Design findings (only when confirmed rows exist): <the rows to incorporate, verbatim>
-Output: correct only the listed claims in plan.md and the affected briefs, fold the answers in, append ## Fix log, return PLAN_FIXED fixed= new_paths=.
+Output: correct only the listed claims in plan.md and the affected briefs, fold the answers in, mark the round open with PLAN_FIXING first, add to ## Fix log, return PLAN_FIXED fixed= new_paths=.
 ```
 
 **D — plan design reviewer** (`teamlead:plan-reviewer`)

@@ -27,7 +27,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from run_state import Run
+from run_state import Run, spawn_gap
 
 RUN_STATE = Path(__file__).resolve().parent / "run_state.py"
 
@@ -211,6 +211,13 @@ def case_late_decisions(tmp: Path) -> None:
     # The planner died after its first edit: plan.md is newer, nothing is finished.
     rewrite_after(run / "plan.md", run / late)
     expect("…and still owed after an interrupted one", run, "6b", "late decisions", 0)
+    # The round finished and added a path, but `state: folded` was never recorded.
+    done = (run / "plan.md").read_text()
+    (run / "plan.md").write_text(done.replace("new_paths=no", "new_paths=yes"))
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("…whose rerun must keep the unchecked paths", run, "6b",
+           "must say new_paths=yes", 0)
+    (run / "plan.md").write_text(done)
     (run / late).write_text(batch + "state: answered\nstate: folded\n")
     expect("folded → the writer again", run, "6d", "writer", 0)
     (run / "plan-human.md").write_text("# The plan\n")
@@ -239,6 +246,18 @@ def case_pass_two_findings_come_before_the_human_plan(tmp: Path) -> None:
     rewrite_after(run / "plan-validation.md", run / "plan.md")
     expect("pass 2 found errors → Fix round before the writer", run, "6c",
            "Fix mode", 0)
+    # That round is cut off halfway: plan.md is newer and has a Fix log already.
+    (run / "plan.md").write_text(PLAN + "\n## Fix log\nx → y\nPLAN_FIXING\n")
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("…and still owed, new paths included, once interrupted", run, "6c",
+           "must say new_paths=yes", 0)
+    # The planner's own spawn logs the cut, with no resume in between.
+    run = mkrun(tmp / "spawn", files | {"plan-validation.md": SCOPE_CUT})
+    rewrite_after(run / "plan-validation.md", run / "plan.md")
+    spawn_gap(Run(run), "planner")
+    (run / "plan.md").write_text(fixed.replace("new_paths=yes", "new_paths=no"))
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("a cut is logged before the next planner starts", run, "6d", "writer", 0)
     # Pass 2 named a cut, which is logged; a late Fix round then touches plan.md.
     run = mkrun(tmp / "b", files | {"plan-validation.md": SCOPE_CUT})
     rewrite_after(run / "plan-validation.md", run / "plan.md")
@@ -307,6 +326,10 @@ def case_design_fold_before_validation(tmp: Path) -> None:
           "plan-triage.md": "CONFIRMED 1 · WRONG 0 · SETTLED 0 · OPEN 0\n"},
          "7", "FRESH sonnet implementer", 0),
     ]
+    rows.append(("CONFIRMED rows, Fix round cut off → 6b again",
+                 {"questions.md": none_asked, "plan.md": PLAN + "\n## Fix log\n"
+                  "PLAN_FIXING\n", "plan-triage.md": "CONFIRMED 1 · WRONG 0 · "
+                  "SETTLED 0 · OPEN 0\n"}, "6b", "1 CONFIRMED design row(s)", 0))
     for i, (name, files, step, needle, code) in enumerate(rows):
         run = mkrun(tmp / str(i), {"task.md": TASK, "plan.md": PLAN,
                                    "plan-validation.md": VALID,

@@ -10,7 +10,7 @@ Create a human-readable view of the existing plan. Add no facts or decisions. De
 
 This file is written once, at the end of planning: after the user's answers, the Fix round and validation. It asks the reader nothing. No section, bullet or closing line may hold a question, an option to pick, a "to be confirmed", or work still needed on the plan itself.
 
-Before writing, look for anything `plan.md` leaves undecided that would change behavior or scope: a provisional assumption, a question in `questions.md` with no answer, an OPEN row in `$RUN/plan-triage.md` that no `design:` or numbered answer settles. A technical detail the implementer resolves within the spec is not one of these.
+Before writing, look for anything `plan.md` leaves undecided that would change behavior or scope: a provisional assumption, a question in `questions.md` with no answer, an OPEN row in `$RUN/plan-triage.md` that no answer settles. A numbered, `design:` or `late:` line under `## Answers` settles what it names, and a `late:` line replaces the earlier answer it names. A technical detail the implementer resolves within the spec is not one of these.
 
 If you find one, do not write or change this file. Write the questions to `$RUN/plan-human-questions.md` instead, replacing any earlier batch there (its answers are already in `questions.md` and `plan.md`), so the user decides them on a card. Then return `PLAN_HUMAN_BLOCKED questions=<n>`.
 

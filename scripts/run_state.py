@@ -538,6 +538,18 @@ def accepts_recommendation(answer: str, labels: dict[str, str]) -> bool:
     return num in labels and body == labels[num]
 
 
+def fix_interrupted(r: Run) -> bool:
+    """Whether a planner Fix round started and never finished.
+
+    Its first edit writes `PLAN_FIXING`, its last turns that into `PLAN_FIXED`.
+    """
+    return bool(re.search(r"^PLAN_FIXING\b", r.text("plan.md"), re.M))
+
+
+def fix_finished(r: Run) -> bool:
+    return "## Fix log" in r.text("plan.md") and not fix_interrupted(r)
+
+
 def fold_owed(r: Run, q: str) -> str:
     """Why step 6b's planner Fix round is owed and has not run, else "".
 
@@ -547,7 +559,7 @@ def fold_owed(r: Run, q: str) -> str:
     plan and need no round. Every Fix round appends `## Fix log`, and before the
     validator has run, none other can have.
     """
-    if "## Fix log" in r.text("plan.md"):
+    if fix_finished(r):
         return ""
     counts = re.findall(r"CONFIRMED\s+(\d+)\s*·", r.text("plan-triage.md"))
     confirmed = int(counts[-1]) if counts else 0
@@ -576,7 +588,7 @@ def validator_fix_applied(r: Run) -> bool:
         newer = plan.stat().st_mtime_ns > pv.stat().st_mtime_ns
     except OSError:
         return False
-    return newer and "## Fix log" in r.text("plan.md")
+    return newer and fix_finished(r)
 
 
 def plan_written_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
@@ -678,6 +690,19 @@ def log_cut(r: Run, cut: str) -> None:
         log.write_text(head.rstrip("\n") + "\n" + row + "\n")
 
 
+def keep_pass_two_cut(r: Run) -> bool:
+    """Log a cut pass 2 named, unless the user already chose. True if it did name one.
+
+    Also run before each planner spawn: a later Fix round makes plan.md the newer
+    file again, and then only the log can tell this cut from an unasked one.
+    """
+    chosen = re.search(r"^scope:", r.text("questions.md"), re.M)
+    cut = "" if chosen else pass_two_cut(r)
+    if cut:
+        log_cut(r, cut)
+    return bool(cut)
+
+
 TAG_UPGRADES = "tag-upgrades.md"
 UPGRADE = re.compile(r"^.*\brequires\s+(?:input|hot|public):\s*yes\b.*$", re.M)
 
@@ -731,26 +756,15 @@ def late_state(r: Run) -> str:
 
 
 def late_decisions_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
-    """Step 6d decisions that are not in the plan yet: asked late, or answered late.
-
-    questions.md is already answered by then, and `## Fix log` already present,
-    so neither could show that a new round is owed.
-    """
-    late = late_state(r)
-    if late == "open":
-        auto = autopilot(r)
-        how = "take the recommendations" if auto else "ask them as cards, as in step 6"
-        return ("6d", "the plan still has undecided questions", f"$RUN/{LATE_QUESTIONS}"
-                f": {how}, record each as a `late:` line under ## Answers in "
-                f"$RUN/questions.md, then append `state: answered` to "
-                f"{LATE_QUESTIONS}", not auto)
-    if late == "answered":
-        return ("6b", "late decisions not in the plan", "spawn a fresh opus planner in "
-                "Fix mode (brief F) folding the last `late:` lines of $RUN/questions.md"
-                ". Use its completion result: plan.md may still end in an earlier "
-                f"PLAN_FIXED. Then append `state: folded` to $RUN/{LATE_QUESTIONS}",
-                False)
-    return None
+    """Step 6d questions nobody has answered yet; plan_next folds the answered ones."""
+    if late_state(r) != "open":
+        return None
+    auto = autopilot(r)
+    how = "take the recommendations" if auto else "ask them as cards, as in step 6"
+    return ("6d", "the plan still has undecided questions", f"$RUN/{LATE_QUESTIONS}"
+            f": {how}, record each as a `late:` line under ## Answers in "
+            f"$RUN/questions.md, then append `state: answered` to "
+            f"{LATE_QUESTIONS}", not auto)
 
 
 def human_plan_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
@@ -801,12 +815,7 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
         return ("4a", "plan unvalidated", "spawn the PLAN VALIDATOR (brief V) beside "
                 "the plan design review; it asks nothing, and a `Smaller:` cut it "
                 "names joins the step-6 relay", False)
-    chosen_cut = any(ln.startswith("scope:") for ln in q.splitlines())
-    late_cut = "" if chosen_cut else pass_two_cut(r)
-    if late_cut:
-        log_cut(r, late_cut)
-    # A later Fix round makes plan.md the newer file again; the log remembers
-    # that pass 2 named this cut, so it is not mistaken for an unasked one.
+    late_cut = keep_pass_two_cut(r)
     logged = cut_row(scope_cut(r)) in r.text("decisions-log.md")
     if autopilot(r) and open_design_rows(r, q):
         return (6, "OPEN design findings undecided", "autopilot: for each OPEN row of "
@@ -825,10 +834,11 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
     # exists to prevent, and it is derivable: Fix mode logs `scope: chose …` into
     # plan.md, so an accepted letter with no such line means the round never ran.
     cut_owed = (chosen and not chosen[7:].lstrip().startswith("A")
-                and "scope: chose" not in r.text("plan.md"))
+                and ("scope: chose" not in r.text("plan.md") or fix_interrupted(r)))
     fold = fold_owed(r, q)
     findings = pv == "PLAN_NEEDS_FIX" and not validator_fix_applied(r)
-    if fold or cut_owed or findings:
+    late = late_state(r) == "answered"
+    if fold or cut_owed or findings or late or fix_interrupted(r):
         parts = []
         if fold:
             parts.append(f"folding {fold}")
@@ -836,14 +846,26 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
             parts.append(f"`Scope decision: {chosen[7:].strip()}`")
         if findings:
             parts.append("the validator's findings in plan-validation.md")
+        if late:
+            parts.append("the last `late:` lines of $RUN/questions.md")
+        if not parts:
+            parts.append("whatever the interrupted round left unfinished")
         # 6b is where the answers and the cut fold; a round that is owed only for
         # the validator's findings keeps its own label.
-        step = "6b" if fold or cut_owed else "6c"
-        label = "plan Fix round not run" if step == "6b" else "plan needs fixing"
+        step = "6b" if fold or cut_owed or late else "6c"
+        label = ("late decisions not in the plan" if late else
+                 "plan Fix round not run" if step == "6b" else "plan needs fixing")
+        # Only an earlier round can have added these, and the new one cannot know it.
+        unchecked = (" Tell it that an earlier round's paths are still unchecked, so "
+                     "its PLAN_FIXED line must say new_paths=yes."
+                     if fix_interrupted(r) or pass_two_owed(r) else "")
+        wait = ("use its completion result" if "## Fix log" in r.text("plan.md") else
+                "wait with --rewritten $RUN/plan.md --expect $RUN/plan.md PLAN_FIXED")
+        folded = (f" Then append `state: folded` to $RUN/{LATE_QUESTIONS}."
+                  if late else "")
         return (step, label, "spawn a fresh opus planner in Fix mode (brief F) "
-                f"{' and '.join(parts)}, then wait with --rewritten $RUN/plan.md "
-                "--expect $RUN/plan.md PLAN_FIXED — the validator grades the plan "
-                "after this round, not before it", False)
+                f"{' and '.join(parts)}, then {wait} — the validator grades the plan "
+                f"after this round, not before it.{unchecked}{folded}", False)
     gap = late_decisions_gap(r)
     if gap:
         return gap
@@ -876,6 +898,8 @@ def spawn_gap(r: Run, role: str) -> tuple[int | str, str, str, bool] | None:
         return None
     # A validator spawned now may be pass 2, about to replace pass 1's report.
     keep_tag_upgrades(r)
+    if role == "planner":
+        keep_pass_two_cut(r)
     if not (r.run / "config.json").exists():
         return plan_next(r)  # step 3 or 3a, whichever is missing
     gap = cycle_gap(r)

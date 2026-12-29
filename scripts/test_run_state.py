@@ -305,8 +305,22 @@ def case_open_design_rows_are_asked(tmp: Path) -> None:
     expect("a CONFIRMED finding's answer settles no OPEN row", mkrun(
         tmp / "f", files | {"questions.md": "No open questions.\n\n## Answers\n"
                                             "design: open the queue lazily\n"
+                                            "design: OPEN the queue lazily\n"
                                             "design: finding 4, keep it\n"}),
         "6", "still unanswered (2)", 1)
+    expect("an answer cut off before its choice settles nothing", mkrun(
+        tmp / "g", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: OPEN 1\n"
+                                            "design: OPEN 1, C2 —\n"
+                                            "design: keep one queue\n"}),
+        "6", "still unanswered (2)", 1)
+    expect("a run already implementing is not sent back for old wording", mkrun(
+        tmp / "h", files | {
+            "plan.md": PLAN + "\n## Fix log\n- folded\n",
+            "implementer-ws1-r1.md": "DONE\n",
+            "questions.md": "No open questions.\n\n## Answers\n"
+                            "design: keep one queue\n"}),
+        "10", "brief missing", 0)
     auto = json.loads(config()) | {"autopilot": True}
     expect("autopilot decides them itself, and says so", mkrun(
         tmp / "c", files | {"config.json": json.dumps(auto)}),

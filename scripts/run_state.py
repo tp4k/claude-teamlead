@@ -622,12 +622,15 @@ def open_design_rows(r: Run, q: str) -> int:
 
     Cards go out four at a time, so a resume can land between two calls, and a
     CONFIRMED finding's card writes a `design:` line too. Only a line naming the
-    finding's row settles it: `design: OPEN 3, C5 — <choice>`.
+    finding's row settles it: `design: OPEN 3, C5 — <choice>`. A run whose
+    implementers have reported settled its plan long ago, in whatever wording.
     """
+    if any(r.run.glob("implementer-*.md")):
+        return 0
     counts = re.findall(r"OPEN\s+(\d+)", r.text("plan-triage.md"))
-    lines = re.findall(r"^design: OPEN\s+([\w, ]+?)\s*(?:—|$)",
+    lines = re.findall(r"^design: OPEN +([\w-]+(?: *, *[\w-]+)*) *— *\S",
                        q.partition("## Answers")[2], re.M)
-    settled = {row for ln in lines for row in re.findall(r"\w+", ln)}
+    settled = {row for ln in lines for row in re.findall(r"[\w-]+", ln)}
     return max(0, int(counts[-1]) - len(settled)) if counts else 0
 
 
@@ -829,9 +832,10 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
     asked = "" if autopilot(r) else relay_owed(r, q, not (late_cut or logged))
     if asked:
         return (6, "user relay outstanding", "send the ONE relay turn: plan summary "
-                "and the plan-triage counts as text, then ONE AskUserQuestion call — "
-                f"{asked}. The validator's findings ride along in the same turn; "
-                "options labelled with their own words", True)
+                "and the plan-triage counts as text, then ONE AskUserQuestion call "
+                f"(four cards at most, the rest on the next turn) — {asked}. The "
+                "validator's findings ride along in the same turn; options labelled "
+                "with their own words", True)
     pv = verdict(pv_file)
     chosen = next((ln for ln in q.splitlines() if ln.startswith("scope:")), "")
     # A cut the user accepted and nobody applied is the exact failure the selection

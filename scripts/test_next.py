@@ -2111,8 +2111,16 @@ def case_an_answer_can_leave_nothing_to_code(tmp: Path) -> None:
               not r.kinds() and "Codex gate 5" in r.out, r.detail())
         w.codex_review(5)
         r = w.step()
-        check("...whose triage follows as usual", r.kinds() == ["teamlead:triage"]
-              and "Gate: 5." in r.out, r.detail())
+        check("...whose triage follows as usual and hears of the answer",
+              r.kinds() == ["teamlead:triage"] and "Gate: 5." in r.out
+              and "`replan 4:`" in r.out, r.detail())
+        w.gate_triage(5, "NEEDS_REWORK")
+        w.rework_brief(1, 5)
+        r = w.step()
+        view = w.read("briefs/current-ws1-r5.md")
+        check("...and the next rework of that stream still carries it",
+              r.kinds() == ["teamlead:implementer"]
+              and "- replan 4: X is dropped" in view, r.detail() + view)
 
         w = World(tmp / f"{verdict}-unanswered", cap=75)
         all_approved(w)

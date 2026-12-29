@@ -1515,6 +1515,14 @@ class Router:
             f"Output: write {out} and, on NEEDS_REWORK, the briefs above; return "
             "the two-line VERDICT block.",
         ]
+        answers = run_state.replan_answers(self.r.text("questions.md"))
+        if answers:
+            named = ", ".join(f"`replan {k}:`" for k in sorted(answers))
+            lines.insert(-1, f"The user changed the scope during this run: {named} in "
+                         f"{self.run}/questions.md. A brief inherits its constraint "
+                         "sections from older ones, so give each brief a complete "
+                         "replacement of every section an answer alters and no later "
+                         "brief of that workstream has replaced yet.")
         redone = self.redone_triages(g)
         if redone:
             lines.insert(3, f"The earlier triage {redone[-1]} asks for rework, "

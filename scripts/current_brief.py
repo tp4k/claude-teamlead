@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+import run_state
+
 DECISIONS = re.compile(r"^```decision-records\s*\n(.*?)^```", re.M | re.S)
 # A verification command: the first backtick span of a bullet that opens with
 # one; a trailing note is prose. next.py reads the same bullets with it.
@@ -135,6 +137,14 @@ def write(run: Path, ws: int, rnd: int) -> Path:
         if name in inherited:
             body, source = inherited[name]
             text += f"\n## {name}\n\nInherited from {source}.\n\n{body.rstrip()}\n"
+    questions = run / "questions.md"
+    answers = run_state.replan_answers(
+        questions.read_text() if questions.exists() else "")
+    if answers:
+        text += ("\n## Scope answers\n\nThe user changed the agreed scope during the "
+                 "run. Each answer overrides every earlier text it replaces, "
+                 "inherited sections included; the highest gate wins.\n\n"
+                 + "".join(f"- {answers[k]}\n" for k in sorted(answers)))
     text += "\n## Current review decisions\n\n" + decision_text(run)
     target = run / "briefs" / f"current-ws{ws}-r{rnd}.md"
     target.write_text(text)

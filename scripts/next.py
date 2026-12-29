@@ -106,8 +106,6 @@ from run_state import Run, cap_reached, verdict
 
 APPROVED_LIKE = ("APPROVED", "APPROVED_WITH_NOTES")
 LOGGED = ("NEEDS_DECISION", "NEEDS_REWORK")
-# Code rework at gates 4, 8, 12, … is re-planned by root cause before it is coded.
-REPLAN_EVERY = 4
 STAGES = {"baseline": 0, "implement": 1, "verify": 2, "review": 3,
           "triage": 4, "triage-redo": 4, "writer": 5, "wait": 99}
 STAGE_LABEL = {"baseline": "baseline verification", "implement": "implementer",
@@ -871,15 +869,6 @@ class Router:
     def implementer(self, ws: int, rnd: int) -> Spawn:
         out = self.run / f"implementer-ws{ws}-r{rnd}.md"
         view = current_brief.write(self.run, ws, rnd)
-        if rnd > 1 and not any(
-                e["kind"] == "rework" and e["id"] == f"ws{ws}-r{rnd}"
-                for e in run_metrics.read(self.run)["events"]):
-            cause = re.search(r"^rework cause:\s*(.+)$",
-                              self.r.brief(ws, rnd).read_text(), re.M)
-            run_metrics.event(self.run, "rework", f"ws{ws}-r{rnd}",
-                              cause.group(1) if cause else
-                              "review finding; detailed attribution unavailable",
-                              self.r.brief(ws, rnd).name)
         lines = [
             self.head_line(),
             f"Workstream: WS-{ws} ({review_briefs.ws_name(self.r, ws)}). Round: "
@@ -1259,6 +1248,22 @@ class Router:
     def archive_gate_briefs(self, g: int) -> Plan | None:
         """Retire pending briefs from the superseded gate, preserving their text."""
         started = as_int(self.gate_record(g).get("started_ns"))
+        sent = as_dict(self.state.get("dispatch"))
+        expects = [str(p) for p in sent.get("expects", [])]
+        rewritten = {k: as_int(v) for k, v in as_dict(sent.get("rewritten")).items()}
+
+        def still_out(output: Path) -> Plan:
+            # Keep the rewrite baselines, or the next call accepts the old report.
+            return Plan(halt=f"Cannot retry gate while {output.name} is pending; "
+                        "wait for the dispatched writer first", code=1,
+                        expects=[Path(p) for p in expects], rewritten=rewritten)
+
+        # The planner of a re-plan rewrites these briefs, so it must be done first.
+        for output in (Path(p) for p in expects):
+            if output.name.startswith("gate-replan-") and not (
+                    output.exists()
+                    and output.stat().st_mtime_ns > rewritten.get(str(output), 0)):
+                return still_out(output)
         pending: list[Path] = []
         for brief in (self.run / "briefs").glob("*-ws*-r*.md"):
             match = re.fullmatch(r"(impl|docs)-ws(\d+)-r(\d+)\.md", brief.name)
@@ -1276,17 +1281,9 @@ class Router:
                         and output.stat().st_mtime_ns >= brief.stat().st_mtime_ns):
                     continue
             # A dispatched writer may still be working even without a report.
-            sent = as_dict(self.state.get("dispatch"))
-            expects = sent.get("expects", [])
             # A dispatch from before the ws<N>- report name used the tag spelling.
             if str(output) in expects or str(legacy) in expects:
-                # Keep the rewrite baselines, or the next call accepts the old report.
-                return Plan(
-                    halt=f"Cannot retry gate while {output.name} is pending; "
-                         "wait for the dispatched writer first", code=1,
-                    expects=[Path(str(path)) for path in expects],
-                    rewritten={k: as_int(v) for k, v in
-                               as_dict(sent.get("rewritten")).items()})
+                return still_out(output)
             pending.append(brief)
         if pending:
             archive = self.run / "archive" / f"gate-r{g}-retry-{time.time_ns()}"
@@ -1341,48 +1338,59 @@ class Router:
                     return self.gate_triage_redo(k)
         return self.gate_run(k + 1)
 
+    def reported_rounds(self) -> dict[int, int]:
+        """Each stream's last coded round: a rework brief nobody coded is not one."""
+        rounds = {ws: self.r.round_of(ws) for ws in self.r.roster}
+        return {ws: rnd - 1 if rnd > 1 and self.r.report(ws, rnd) is None else rnd
+                for ws, rnd in rounds.items()}
+
+    def gate_triage_unfinished(self) -> Plan | None:
+        """The triage of the newest gate again, if it died after writing a brief."""
+        g = max((int(n) for n in self.gates()), default=0)
+        rec = self.gate_record(g)
+        if (g <= self.last_gate_triage() or not rec.get("review")
+                or rec.get("head") != self.head()):
+            return None
+        return self.gate_run(g)
+
     def gate_replan(self) -> Plan | None:
         """The planner round owed before gate K's code rework, K = 4, 8, 12, ….
 
         Its report file is what records the round, so it survives a resume; it
         writes no new round, so it uses up no rework.
         """
-        k = self.last_gate_triage()
-        tri = self.run / f"triage-gate-r{k}.md"
-        latest = max((int(n) for n in self.gates()), default=0)
-        if not k or k % REPLAN_EVERY or latest > k or verdict(tri) != "NEEDS_REWORK":
+        k, what = run_state.replan_owed(self.r)
+        if not what:
             return None
-        head = self.head()
-        if self.between(str(self.gate_record(k).get("head") or head), head):
-            return None  # the rework is already under way
         out = self.run / f"gate-replan-r{k}.md"
-        text = out.read_text(errors="replace") if out.exists() else ""
-        change = re.findall(r"^SCOPE_CHANGE: (yes|no)\b", text, re.M)
-        if out.exists() and not change:
-            raise Halt(f"{out.name} has no `SCOPE_CHANGE: yes|no` line: read it, "
-                       "append the line yourself, then call again")
-        if change and change[-1] == "no":
-            return None
-        answers = self.run / "questions.md"
-        if change and not (
-                re.search(rf"^replan {k}: *\S", run_state.given_answers(
-                    self.r.text("questions.md")), re.M)
-                and answers.stat().st_mtime_ns > out.stat().st_mtime_ns):
+        if what == "line":
+            raise Halt(f"{out.name} does not end in `SCOPE_CHANGE: yes` or "
+                       "`SCOPE_CHANGE: no`: read it, append the line yourself, then "
+                       "call again")
+        if what == "ask":
             raise Halt(f"{out.name} says the root-cause fix changes the agreed scope: "
                        "ask the user its question, append `replan "
                        f"{k}: <choice>` under ## Answers in questions.md, then "
                        "call again")
+        tri = self.run / f"triage-gate-r{k}.md"
+        rounds = self.reported_rounds()
+        names = {ws: self.r.brief(ws, rnd + 1) for ws, rnd in rounds.items()}
+        pending = [str(p) for p in names.values() if p.exists()]
+        spare = [f"WS-{ws}: {p}" for ws, p in names.items() if not p.exists()]
         plan = Plan(step=f"re-plan by root cause — gate {k}")
         plan.spawns.append(Spawn("teamlead:planner", "\n".join([
             'Gate re-plan: follow the "## Gate re-plan mode" section of your role '
             "file, not its main body.",
             f"$RUN = {self.run}. Repo: {self.repo}. Gate: {k}.",
-            f"Inputs: {self.run}/triage-gate-r*.md, {self.run}/plan.md, the pending "
-            f"rework briefs {tri.name} names, {self.run}/questions.md for every "
-            f"answer{f', including `replan {k}:`' if change else ''}.",
+            f"Inputs: {self.run}/triage-gate-r*.md (newest: {tri.name}), "
+            f"{self.run}/plan.md, {self.run}/questions.md for every "
+            f"answer{f', including `replan {k}:`' if what == 'replan' else ''}.",
+            f"Pending rework briefs to rewrite: {', '.join(pending)}.",
+            "Briefs you may add, one per other workstream: "
+            f"{'; '.join(spare) or 'none'}.",
             f"Output: write {out} LAST; return its SCOPE_CHANGE line.",
         ]), out))
-        if change:
+        if what == "replan":
             plan.rewritten[str(out)] = out.stat().st_mtime_ns
         return plan
 
@@ -1410,7 +1418,7 @@ class Router:
 
     def gate_prompt(self, g: int, review: str, redo: bool) -> Spawn:
         out = self.run / f"triage-gate-r{g}.md"
-        rounds = {ws: self.r.round_of(ws) for ws in self.r.roster}
+        rounds = self.reported_rounds()
         rows = "; ".join(
             f"WS-{ws}: briefs/impl-ws{ws}-r{rnd + 1}.md (docs only: "
             f"briefs/docs-ws{ws}-r{rnd}.md)" for ws, rnd in rounds.items())
@@ -1564,7 +1572,7 @@ class Router:
         if plan is None:
             plan = self.fix_plan() or self.gate_plan()
         elif any(s.kind == "teamlead:implementer" for s in plan.spawns):
-            plan = self.gate_replan() or plan
+            plan = self.gate_triage_unfinished() or self.gate_replan() or plan
         return plan
 
 
@@ -1639,7 +1647,23 @@ def wait_pending(router: Router, args: argparse.Namespace) -> int | None:
     return None
 
 
+def record_rework(router: Router, plan: Plan) -> None:
+    """One metric event per rework round, once its implementer is really sent."""
+    seen = {e["id"] for e in run_metrics.read(router.run)["events"]
+            if e["kind"] == "rework"}
+    for spawn in plan.spawns:
+        m = re.fullmatch(r"implementer-(ws(\d+)-r(\d+))\.md", spawn.expect.name)
+        if not m or m.group(3) == "1" or m.group(1) in seen:
+            continue
+        brief = router.r.brief(int(m.group(2)), int(m.group(3)))
+        cause = re.search(r"^rework cause:\s*(.+)$", brief.read_text(), re.M)
+        run_metrics.event(router.run, "rework", m.group(1), cause.group(1) if cause
+                          else "review finding; detailed attribution unavailable",
+                          brief.name)
+
+
 def remember(router: Router, plan: Plan) -> None:
+    record_rework(router, plan)
     router.state.update(plan.state)
     expects = [str(s.expect) for s in plan.spawns] + [str(p) for p in plan.expects]
     dispatch: dict[str, object] = {}

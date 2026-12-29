@@ -22,6 +22,7 @@ Exit codes, so a resume is one command and a branch:
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -757,8 +758,11 @@ def pass_two_owed(r: Run) -> bool:
 
     Pass 2 re-checks facts on the fixed plan only, and only the paths that round
     introduced are unchecked, so it is owed when plan.md is newer than the
-    validation and the last `PLAN_FIXED` line says `new_paths=yes`.
+    validation and the last `PLAN_FIXED` line says `new_paths=yes`. Once
+    implementers report, later edits (living sections, a gate re-plan) owe none.
     """
+    if implementing(r):
+        return False
     plan, pv = r.run / "plan.md", r.run / "plan-validation.md"
     try:
         if plan.stat().st_mtime_ns <= pv.stat().st_mtime_ns:
@@ -918,6 +922,57 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
 GATED_ROLES = ("planner", "plan-validator", "implementer")
 
 
+# Code rework at gates 4, 8, 12, … is re-planned by root cause before it is coded.
+REPLAN_EVERY = 4
+
+
+def newest_gate(r: Run) -> tuple[int, int]:
+    """(number, start time in ns) of the newest gate next.py recorded, or zeros."""
+    try:
+        gates = json.loads(r.text("next-state.json"))["gates"]
+        k = max(int(n) for n in gates)
+        return k, int(gates[str(k)].get("started_ns", 0))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return 0, 0
+
+
+def replan_owed(r: Run) -> tuple[int, str]:
+    """(gate, what) its root-cause re-plan still needs before the rework is coded.
+
+    `plan`: the planner has not reported. `replan`: the user answered its scope
+    question. `ask`: that question is open. `line`: the report does not end in its
+    routing line. "": nothing is owed. Commits prove nothing here, since a
+    coordinator-fix moves HEAD too; an implementer report newer than the gate does.
+    """
+    k, started = newest_gate(r)
+    if (not k or k % REPLAN_EVERY
+            or verdict(r.run / f"triage-gate-r{k}.md") != "NEEDS_REWORK"):
+        return k, ""
+    out = r.run / f"gate-replan-r{k}.md"
+    if not out.exists():
+        coded = any(p.stat().st_mtime_ns > started
+                    for p in r.run.glob("implementer-*.md"))
+        return k, "" if coded else "plan"
+    lines = [ln.strip(" \t*`") for ln in r.text(out.name).splitlines()]
+    last = next((ln for ln in reversed(lines) if ln), "")
+    if last == "SCOPE_CHANGE: no":
+        return k, ""
+    if last != "SCOPE_CHANGE: yes":
+        return k, "line"
+    asked = r.run / "questions.md"
+    answered = (re.search(rf"^replan {k}: *\S", given_answers(r.text(asked.name)), re.M)
+                and asked.stat().st_mtime_ns > out.stat().st_mtime_ns)
+    return k, "replan" if answered else "ask"
+
+
+def replan_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
+    k, what = replan_owed(r)
+    if not what:
+        return None
+    return ("10a", f"gate {k} re-plan by root cause outstanding",
+            f"run next.py {r.run}, which prints what it still needs", what == "ask")
+
+
 def spawn_gap(r: Run, role: str) -> tuple[int | str, str, str, bool] | None:
     """What the run still owes before `role` may be spawned, or None.
 
@@ -940,7 +995,9 @@ def spawn_gap(r: Run, role: str) -> tuple[int | str, str, str, bool] | None:
     gap = cycle_gap(r)
     if gap or role == "planner":
         return gap
-    return plan_written_gap(r) if role == "plan-validator" else plan_next(r)
+    if role == "plan-validator":
+        return plan_written_gap(r)
+    return plan_next(r) or replan_gap(r)
 
 
 FOLLOWUP_OF = re.compile(r"^followup-of:\s*(\S.*)$", re.M)
@@ -1007,6 +1064,13 @@ def main(argv: list[str]) -> int:
             print(stream_line(r, ws))
         # Wave order matters, but a stream's own gap is what a resume acts on, so
         # take the lowest-numbered stream that is not finished and act there.
+        # From the first gate on, only next.py knows what is owed: gates, their
+        # triage and re-plans are not in any stream's files.
+        if newest_gate(r)[0]:
+            print("step: 10a — final gate loop")
+            print(f"next: run next.py {run}: it waits for whatever is still running; "
+                  "add --redo only when the agent or review it names is gone")
+            return 0
         pending = [s for ws in r.roster if (s := stream_next(r, ws))]
         if not pending:
             print("step: 11 — every workstream approved")

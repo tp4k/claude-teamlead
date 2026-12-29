@@ -1997,6 +1997,42 @@ def case_a_half_done_sibling_needs_no_replan(tmp: Path) -> None:
           r.kinds() == ["teamlead:implementer"], r.detail())
 
 
+def case_a_decision_that_needs_code_is_replanned(tmp: Path) -> None:
+    for name, brief, kinds in (
+            ("a code brief", "impl-ws1-r5.md", ["teamlead:planner"]),
+            ("a docs brief", "docs-ws1-r4.md", ["teamlead:writer"]),
+            ("no brief", "", [])):
+        w = World(tmp / name.replace(" ", "-"), cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 3)
+        w.gate_round(1, 4)
+        w.step()
+        w.codex_review(4)
+        w.step()
+        w.gate_triage(4, "NEEDS_DECISION")
+        if brief:
+            w.put(f"briefs/{brief}", "# the recommended choice\n")
+        r = w.step()
+        gap = run_state.replan_gap(run_state.Run(w.run))
+        check(f"gate 4 NEEDS_DECISION with {name} → {kinds or 'close'}",
+              r.kinds() == kinds and bool(gap) == (kinds == ["teamlead:planner"]),
+              f"{gap} {r.detail()}")
+
+
+def case_a_retry_restores_the_triage_of_an_unfinished_redo(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK", "## Notes for the user\n\n- keep me\n")
+    w.step()
+    r = w.step("--retry-gate")
+    check("retrying past an unfinished redo keeps the triage it had moved away",
+          "Codex gate 2" in r.out and "keep me" in w.read("triage-gate-r1.md"),
+          r.detail())
+
+
 def case_a_brief_the_planner_added_is_coded_too(tmp: Path) -> None:
     w = World(tmp, streams=2, cap=75)
     all_approved(w)
@@ -2099,7 +2135,7 @@ def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
                 "Verdict:\nAPPROVED\n", "Verdict: APPROVED / NEEDS_REWORK\n",
                 "Verdict: APPROVED or STOP\n", "Verdict: APPROVED |\n",
                 "Verdict: APPROVED | NEEDS_RE\n", "Verdict: APPROVED2\n",
-                "Verdict: APPROVED (or STOP)\n",
+                "Verdict: APPROVED (or STOP)\n", "Verdict: APPROVED (or stop)\n",
                 "Verdict: APPROVED\nVERDICT: NEEDS_REWORK | STOP\n",
                 "recommended: ship it\nVerdict: APPROVED\nVERDICT: NEEDS_REWORK\n"):
         w.put("triage-gate-r4.md", cut)
@@ -2972,6 +3008,8 @@ CASES = [
     case_a_replan_asks_only_about_agreed_scope,
     case_a_stray_commit_skips_no_replan,
     case_a_half_done_sibling_needs_no_replan,
+    case_a_decision_that_needs_code_is_replanned,
+    case_a_retry_restores_the_triage_of_an_unfinished_redo,
     case_a_brief_the_planner_added_is_coded_too,
     case_a_dead_gate_triage_reopens_no_docs_fix,
     case_the_replan_line_must_be_the_last,

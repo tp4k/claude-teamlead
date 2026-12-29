@@ -957,7 +957,8 @@ def triage_verdict(path: Path) -> str:
         if not value or "|" in field:
             return ""
         found.add(value.group(1).upper())
-        found.update(w for w in re.findall(r"\w+", field) if w in TRIAGE_VERDICTS)
+        found.update(w for w in re.findall(r"\w+", field.upper())
+                     if w in TRIAGE_VERDICTS)
     return found.pop() if len(found) == 1 else ""
 
 
@@ -978,7 +979,11 @@ def replan_owed(r: Run) -> tuple[int, str]:
     decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
     if k and not decided:
         return k, "" if coded else "triage"
-    if not k or k % REPLAN_EVERY or decided != "NEEDS_REWORK":
+    # A recommended choice that needs code comes as NEEDS_DECISION with a brief.
+    rework = decided == "NEEDS_REWORK" or (decided == "NEEDS_DECISION" and any(
+        r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None
+        for ws in r.roster))
+    if not k or k % REPLAN_EVERY or not rework:
         return k, ""
     out = r.run / f"gate-replan-r{k}.md"
     if not out.exists():

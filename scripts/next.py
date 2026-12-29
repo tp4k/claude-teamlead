@@ -1314,6 +1314,11 @@ class Router:
             blocked = self.archive_gate_briefs(g)
             if blocked is not None:
                 return blocked
+            # An unfinished redo replaces nothing: its notes are read from here.
+            tri = self.run / f"triage-gate-r{g}.md"
+            redone = self.redone_triages(g)
+            if redone and not tri.exists():
+                redone[-1].rename(tri)
             # Preserve evidence, but old triage and briefs cannot schedule new work.
             return self.gate_start(g + 1, pkg, log, len(terminals(log)), fresh=True)
         latest = max((int(n) for n in self.gates()), default=0)
@@ -1438,6 +1443,11 @@ class Router:
             return plan
         return self.gate_run(k + 1) if done else None
 
+    def redone_triages(self, g: int) -> list[Path]:
+        """Gate G's triages that a redo moved away, oldest first."""
+        return sorted(self.run.glob(
+            f"report-history/gate-r{g}-redo-*/triage-gate-r{g}.md"))
+
     def gate_prompt(self, g: int, review: str) -> Spawn:
         out = self.run / f"triage-gate-r{g}.md"
         rounds = self.reported_rounds()
@@ -1458,8 +1468,7 @@ class Router:
             f"Output: write {out} and, on NEEDS_REWORK, the briefs above; return "
             "the two-line VERDICT block.",
         ]
-        redone = sorted(self.run.glob(
-            f"report-history/gate-r{g}-redo-*/triage-gate-r{g}.md"))
+        redone = self.redone_triages(g)
         if redone:
             lines.insert(3, f"The earlier triage {redone[-1]} says NEEDS_REWORK but "
                          "wrote no rework brief: write the briefs now (or change the "

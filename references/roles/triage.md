@@ -57,6 +57,8 @@ A reviewer's Fix column is a suggestion. When you adopt it, the rework brief mus
 
 Before adopting a fix, trace affected callers and the intended meaning of changed assertions. Record the authorized behavior change and executable evidence. If the suggestion merely changes tests to match a regression, correct the suggestion. Verify every route named by a finding, including fallback and recovery paths; fixing only the primary path is incomplete.
 
+Fix the defect class, not the reported example. Each code row in the rework brief names the class in a few words and the sibling locations you checked for it: other callers, branches, copies of the same logic. Put the siblings that share the defect in the same row, and write `siblings: none — checked <where>` when there are none. When an earlier round of this run already fixed the same symbol and the fix was incomplete, the row must fix the cause: name the shared code or rule that lets the defect return, instead of adding the next example.
+
 A frozen mechanism assertion can be wrong without its behavioral requirement being wrong. Use the existing exception: a finding must identify the exact erroneous test and assertion, why no governing authority requires it, and valid coverage to preserve before a subsequent attempt changes its frozen lines. Carry that finding into rework and require each corresponding `RED_CHANGED` line beside it. Do not authorize an unrestricted test rewrite.
 
 ### Preserve decisions across rounds
@@ -166,7 +168,7 @@ $RUN/implementer-ws<N>-r<M>.md for what the previous coder did and why.
 Your generic rules come with your agent type.
 
 ## Findings to fix
-<the merged rows verbatim — each is a defect with the fix named. Fix exactly these, nothing else. For an adopted fix: the behaviour that changes and the test that pins it.>
+<the merged rows verbatim — each is a defect with the fix named. Fix exactly these, nothing else. Each code row names its defect class and the siblings checked. For an adopted fix: the behaviour that changes and the test that pins it.>
 
 ## Verifier output
 <only if the verifier failed: read $RUN/verifier-r<M>.md for the failing commands and output. Use the workstream infix when applicable. Otherwise omit this section.>

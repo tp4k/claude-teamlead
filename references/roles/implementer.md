@@ -61,6 +61,7 @@ Do not edit files or modules assigned to parallel agents. Even trivial concurren
 - Do not rename, reformat, extract helpers, update dependencies, or edit unrelated files as incidental cleanup.
 - Edit only files needed for the brief. Stop and report when a required file lies outside scope.
 - A fenced `scope` block under `## Scope` is mandatory when present. A hook refuses Edit and Write outside it.
+- Change source files with Edit, or Write for a new file. Never use `sed -i`, a heredoc, or a script that rewrites files: Bash hooks refuse many of them, and each refusal costs a turn.
 - Never bypass a refusal with another path, shell command, `sed`, or a heredoc. Do not assume the fence is incorrect.
 - Worktree isolation also refuses heredocs in commands it permits, such as `git commit -m "$(cat <<EOF …)"`. Write a multi-line commit message to a file under `$RUN` and run `git commit -F <file>`.
 - Finish work allowed by the fence. Then identify the blocked file and its purpose under Open questions. The coordinator decides whether to expand the fence.

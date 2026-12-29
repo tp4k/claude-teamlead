@@ -1016,6 +1016,17 @@ def build_prompt(ctx: dict) -> str:
         "behavior and optional improvements, comparing against the review base."
     )
     add(
+        "Finish the whole change. A blocker found early is not a reason to stop: "
+        "keep going until every changed file and every check below has been "
+        "covered, because a defect left for the next review costs a full rework "
+        "round. For each confirmed defect, name its class in a few words, then "
+        "search the change and the code it touches for the same mistake: sibling "
+        "branches, the other callers, parallel implementations, the create, update "
+        "and retry paths. List every location that has it in that row's claim, and "
+        "say in `## Verified for this review` which siblings you checked and found "
+        "sound."
+    )
+    add(
         "Compatibility claims need executable evidence from the actual supported "
         "dependency/version or real consumer. Two copied constants, schemas or "
         "prose blocks prove only agreement. Exercise storage/protocol boundaries "

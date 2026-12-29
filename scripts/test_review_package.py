@@ -1224,6 +1224,21 @@ def case_gate_lenses_in_rubric(tmp: Path) -> None:
     )
 
 
+def case_the_review_covers_the_whole_change(tmp: Path) -> None:
+    _, run, base = scaffold(tmp, None)
+    out, _ = package(tmp, run, base)
+    prompt = (out / "PROMPT.md").read_text()
+    check(
+        "the prompt asks for the whole change and every sibling of a defect",
+        all(text in prompt for text in (
+            "A blocker found early is not a reason to stop",
+            "search the change and the code it touches for the same mistake",
+            "List every location that has it in that row's claim",
+            "Do not manufacture findings to meet a quota")),
+        prompt[:500],
+    )
+
+
 def case_requirement_authority_reaches_both_rubrics(tmp: Path) -> None:
     for name, plan in (("structured", STRUCTURED_PLAN), ("plain", "# Plan\nDedup.")):
         folder = tmp / name
@@ -1388,6 +1403,7 @@ def case_cumulative_two_runs(tmp: Path) -> None:
 CASES = [
     case_cumulative_two_runs,
     case_gate_lenses_in_rubric,
+    case_the_review_covers_the_whole_change,
     case_gate_no_pr_body_is_not_cannot_run,
     case_requirement_authority_reaches_both_rubrics,
     case_notes_to_rejudge,

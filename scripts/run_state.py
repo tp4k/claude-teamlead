@@ -991,11 +991,14 @@ def replan_owed(r: Run) -> tuple[int, str]:
     `line`: the report does not end in its routing line. "": nothing is owed.
     Commits prove nothing here, since a coordinator-fix moves HEAD too; an
     implementer report newer than the gate does. A brief next.py wrote after a
-    failed verification is whole and no gate's rework, so nothing is owed for it.
+    failed verification is whole and no gate's rework: nothing is owed for it, and
+    its report does not say that the gate's own rework was coded.
     """
     k, started = newest_gate(r)
-    coded = any(p.stat().st_mtime_ns > started
-                for p in r.run.glob("implementer-*.md"))
+    coded = any(
+        (rep := r.report(ws, rnd)) is not None and rep.stat().st_mtime_ns > started
+        and not (r.brief(ws, rnd).exists() and router_written(r.brief(ws, rnd)))
+        for ws in r.roster for rnd in range(1, r.round_of(ws) + 1))
     decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
     briefs = [r.brief(ws, r.round_of(ws)) for ws in r.roster
               if r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None]
@@ -1003,10 +1006,10 @@ def replan_owed(r: Run) -> tuple[int, str]:
     if k and not decided:
         return k, "" if coded or (briefs and not from_triage) else "triage"
     out = r.run / f"gate-replan-r{k}.md"
-    # A recommended choice that needs code comes as NEEDS_DECISION with a brief,
-    # which a re-plan may have deleted since.
-    rework = decided == "NEEDS_REWORK" or (
-        decided == "NEEDS_DECISION" and (out.exists() or bool(from_triage)))
+    # Either verdict asks for code only with a brief, which a re-plan may have
+    # deleted since: rework can be docs-only, and a decision can need none.
+    rework = decided in ("NEEDS_REWORK", "NEEDS_DECISION") and (
+        out.exists() or bool(from_triage))
     if not k or k % REPLAN_EVERY or not rework:
         return k, ""
     if not out.exists():

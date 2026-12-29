@@ -2229,6 +2229,47 @@ def case_a_failed_verification_is_no_gate_rework(tmp: Path) -> None:
               r.detail())
 
 
+def case_a_docs_only_gate_is_not_replanned_for_a_failed_verification(
+        tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 3)
+    w.gate_round(1, 4)
+    w.step()
+    w.codex_review(4)
+    w.step()
+    w.gate_triage(4, "NEEDS_REWORK")
+    w.put("briefs/docs-ws1-r4.md", "# docs\n")
+    w.verifier(1, 4, "FAIL")
+    r = w.step("--redo")
+    check("docs-only gate 4: the failed verification goes to its implementer",
+          r.kinds() == ["teamlead:implementer"]
+          and run_state.replan_gap(run_state.Run(w.run)) is None, r.detail())
+
+
+def case_verifier_rework_does_not_stand_in_for_the_gates(tmp: Path) -> None:
+    for name in ("triaged", "interrupted"):
+        w = World(tmp / name, cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 3)
+        w.gate_round(1, 4)
+        w.step()
+        w.codex_review(4)
+        w.step()
+        w.verifier(1, 4, "FAIL")
+        w.step("--redo")
+        w.gate_round(1, 5)
+        w.rework_brief(1, 6)
+        if name == "triaged":
+            w.gate_triage(4, "NEEDS_REWORK")
+        r = w.step("--redo")
+        want = "teamlead:planner" if name == "triaged" else "teamlead:triage"
+        check(f"{name} gate 4 after a coded verifier rework: {want} comes first",
+              r.kinds() == [want], r.detail())
+        check(f"{name}: and the spawn gate still holds the implementer",
+              run_state.replan_gap(run_state.Run(w.run)) is not None, "")
+
+
 def case_a_blank_rework_cause_is_still_dispatched(tmp: Path) -> None:
     w = World(tmp, cap=75)
     all_approved(w)
@@ -3236,6 +3277,8 @@ CASES = [
     case_an_interrupted_state_write_keeps_the_scope_question,
     case_a_workstream_can_hand_all_its_findings_over,
     case_a_failed_verification_is_no_gate_rework,
+    case_a_docs_only_gate_is_not_replanned_for_a_failed_verification,
+    case_verifier_rework_does_not_stand_in_for_the_gates,
     case_a_blank_rework_cause_is_still_dispatched,
     case_a_brief_the_planner_added_is_coded_too,
     case_a_dead_gate_triage_reopens_no_docs_fix,

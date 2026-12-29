@@ -2137,6 +2137,45 @@ def case_an_answer_can_leave_nothing_to_code(tmp: Path) -> None:
               r.kinds() == ["teamlead:planner"], r.detail())
 
 
+def case_an_interrupted_state_write_keeps_the_scope_question(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
+    router = next_step.Router(w.run, argparse.Namespace())
+    whole = Path.write_text
+
+    def dies(path: Path, text: str) -> int:
+        whole(path, text[:len(text) // 2])
+        raise KeyboardInterrupt
+
+    Path.write_text = dies
+    try:
+        router.save_state()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        Path.write_text = whole
+    r = w.step("--redo")
+    check("a state write cut off halfway does not release the rework",
+          not r.kinds() and "replan 4:" in r.out, r.detail())
+
+
+def case_a_workstream_can_hand_all_its_findings_over(tmp: Path) -> None:
+    w = World(tmp, streams=2, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.rework_brief(2, 2)
+    (w.run / "briefs" / "impl-ws1-r5.md").unlink()
+    w.put("gate-replan-r4.md", "All in WS-2 now.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("only the workstream that received the findings is coded",
+          r.kinds() == ["teamlead:implementer"] and "impl-ws2-r2" in r.out, r.detail())
+    w.gate_round(2, 2)
+    r = w.step()
+    check("...and the next gate follows", "Codex gate 5" in r.out, r.detail())
+
+
 def case_a_blank_rework_cause_is_still_dispatched(tmp: Path) -> None:
     w = World(tmp, cap=75)
     all_approved(w)
@@ -3141,6 +3180,8 @@ CASES = [
     case_no_gate_retry_over_unverified_rework,
     case_a_refused_retry_forgets_no_running_implementer,
     case_an_answer_can_leave_nothing_to_code,
+    case_an_interrupted_state_write_keeps_the_scope_question,
+    case_a_workstream_can_hand_all_its_findings_over,
     case_a_blank_rework_cause_is_still_dispatched,
     case_a_brief_the_planner_added_is_coded_too,
     case_a_dead_gate_triage_reopens_no_docs_fix,

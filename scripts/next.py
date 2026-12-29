@@ -224,7 +224,10 @@ class Router:
             return {}
 
     def save_state(self) -> None:
-        self.state_path.write_text(json.dumps(self.state, indent=2) + "\n")
+        # Half a file reads as a run without gates, which would release their rework.
+        temporary = self.state_path.with_name(self.state_path.name + ".tmp")
+        temporary.write_text(json.dumps(self.state, indent=2) + "\n")
+        temporary.replace(self.state_path)
 
     # --- git -----------------------------------------------------------------
 

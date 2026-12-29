@@ -455,7 +455,6 @@ def design_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     """
     opts = options(r)
     codex, opus = opts.get("codexPlanReview"), opts.get("opusPlanReview")
-    human = opts.get("humanReadablePlan")
     pkg = r.run / PLAN_REVIEW_DIR
     codex_wanted = codex == "always" or (
         codex == "hard" and "complex=yes" in r.text("questions.md"))
@@ -484,11 +483,6 @@ def design_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
                 "review if it is still running; if it failed, timed out or had "
                 "no login, spawn teamlead:plan-reviewer (brief D, fallback line)",
                 False)
-    if human in ("generate", "pause") and not (r.run / "plan-human.md").exists():
-        return (4, "human-readable plan missing", f"humanReadablePlan={human}: "
-                "spawn teamlead:writer for $RUN/plan-human.md (brief H) — step 4a. "
-                "If that writer is already running, do not spawn another: wait "
-                "with wait_for.py $RUN/plan-human.md", False)
     if (answered or opus_file.exists()) and not (r.run / "plan-triage.md").exists():
         return (5, "plan triage not written", "you write $RUN/plan-triage.md: "
                 "every row of every returned design review, verbatim, with its "
@@ -611,6 +605,18 @@ def plan_written_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     return None
 
 
+def open_design_rows(r: Run, q: str) -> int:
+    """OPEN design findings the user was never asked about, else 0.
+
+    Any `design:` answer counts as asked: how many cards a coordinator made of
+    several findings is its own call, and the human-plan writer catches the rest.
+    """
+    if re.search(r"^design:", q, re.M):
+        return 0
+    counts = re.findall(r"OPEN\s+(\d+)", r.text("plan-triage.md"))
+    return int(counts[-1]) if counts else 0
+
+
 def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
     """What the step-6 relay still has to ask: questions and/or the scope cut.
 
@@ -625,6 +631,9 @@ def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
     if "## Answers" not in q and "No open questions." not in q:
         owed.append("one card per CONFIRMED design choice, then one per question "
                     "in questions.md")
+    if rows := open_design_rows(r, q):
+        owed.append(f"one card per OPEN row of plan-triage.md ({rows}), each choice "
+                    "appended to questions.md's ## Answers as a `design:` line")
     cut = scope_cut(r) if ask_cut else ""
     chosen = next((ln for ln in q.splitlines() if ln.startswith("scope:")), "")
     if cut and not chosen:
@@ -701,7 +710,7 @@ def pass_two_owed(r: Run) -> bool:
 
 
 def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
-    """The pre-dispatch half of the loop: steps 3 to 6c.
+    """The pre-dispatch half of the loop: steps 3 to 6d.
 
     The order is the one that lets every question reach the user in one batch.
     The validator grades the plan at 4a, beside the design review; the relay at
@@ -709,7 +718,8 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
     scope cut together; one planner Fix round at 6b folds all of that and the
     validator's PLAN_NEEDS_FIX findings; and a second validator pass at 6c runs
     only when that round added paths, asks nothing, and logs any `Smaller:` cut
-    it names to `$RUN/decisions-log.md`.
+    it names to `$RUN/decisions-log.md`. The human-readable plan comes last, so
+    the first version anyone reads already holds every answer and correction.
     """
     keep_tag_upgrades(r)
     gap = plan_written_gap(r)
@@ -767,6 +777,13 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
                 "(brief V, pass 2): the Fix round added paths, so check them. It "
                 "asks nothing; a `Smaller:` cut it names is logged to "
                 "$RUN/decisions-log.md", False)
+    human = options(r).get("humanReadablePlan")
+    if human in ("generate", "pause") and not (r.run / "plan-human.md").exists():
+        return ("6d", "human-readable plan missing", f"humanReadablePlan={human}: "
+                "the plan is settled, so spawn teamlead:writer for "
+                "$RUN/plan-human.md (brief H), or wait for it if it is already "
+                "running. If it returns PLAN_HUMAN_BLOCKED, settle its questions "
+                "first (step 6d)", False)
     return None
 
 

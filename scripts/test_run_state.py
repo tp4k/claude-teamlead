@@ -165,19 +165,45 @@ def case_answered_without_validation(tmp: Path) -> None:
            "4a", "VALIDATOR", 0)
 
 
-def case_reported_validator_before_human_plan(tmp: Path) -> None:
-    """The run that hit the spawn gate: pause, no questions, plan-human.md landed.
-    Its next step is the validator at 4a, which runs beside the human-readable
-    plan's writer, so the writer's own gap is still reported first."""
+def case_human_plan_comes_last(tmp: Path) -> None:
+    """The first plan a user reads must already hold their answers, so its
+    writer is owed only after validation, the relay and the Fix round."""
     files: dict[str, str | None] = {
              "config.json": config(humanReadablePlan="pause"), "task.md": TASK,
              "plan.md": PLAN,
              "questions.md": "# Open questions\n\nNo open questions.\n"}
-    expect("pause and no plan-human.md → step 4, writer — or wait if running",
-           mkrun(tmp / "a", files), "4", "already running", 0)
-    expect("pause, plan-human.md written, nothing to ask → step 4a, validator",
-           mkrun(tmp / "b", files | {"plan-human.md": "# The plan\n"}),
+    expect("no plan-human.md yet → the validator first", mkrun(tmp / "a", files),
            "4a", "VALIDATOR", 0)
+    expect("no plan-human.md yet → questions first", mkrun(tmp / "b", files | {
+        "questions.md": QUESTIONS, "plan-validation.md": VALID}), "6", "relay", 1)
+    expect("no plan-human.md yet → the Fix round first", mkrun(tmp / "c", files | {
+        "plan-validation.md": VALID,
+        "plan-triage.md": "CONFIRMED 1 · WRONG 0 · SETTLED 0 · OPEN 0\n"}),
+        "6b", "CONFIRMED", 0)
+    expect("everything settled → step 6d, writer — or wait if running",
+           mkrun(tmp / "d", files | {"plan-validation.md": VALID}),
+           "6d", "already running", 0)
+    done = files | {"plan-validation.md": VALID, "plan-human.md": "# The plan\n"}
+    r = state(mkrun(tmp / "e", done))
+    check("plan-human.md written → planning is over", "step: 6d" not in r.stdout,
+          r.stdout)
+
+
+def case_open_design_rows_are_asked(tmp: Path) -> None:
+    files: dict[str, str | None] = {
+        "config.json": config(), "task.md": TASK, "plan.md": PLAN,
+        "plan-validation.md": VALID,
+        "plan-triage.md": "CONFIRMED 0 · WRONG 0 · SETTLED 0 · OPEN 2\n",
+        "questions.md": "# Open questions\n\nNo open questions.\n"}
+    expect("OPEN design rows → step 6, even with no planner question",
+           mkrun(tmp / "a", files), "6", "OPEN row", 1)
+    expect("their `design:` answer is folded into the plan", mkrun(
+        tmp / "b", files | {"questions.md": "No open questions.\n\n## Answers\n"
+                                            "design: keep one queue\n"}),
+        "6b", "design: keep one queue", 0)
+    auto = json.loads(config()) | {"autopilot": True}
+    r = state(mkrun(tmp / "c", files | {"config.json": json.dumps(auto)}))
+    check("autopilot does not stop for them", "step: 6 " not in r.stdout, r.stdout)
 
 
 def case_design_fold_before_validation(tmp: Path) -> None:
@@ -1018,8 +1044,8 @@ def case_opus_always_is_owed(tmp: Path) -> None:
 def case_human_plan_is_owed(tmp: Path) -> None:
     run = mkrun(tmp, {"config.json": config(humanReadablePlan="generate"),
                       "task.md": TASK, "plan.md": PLAN, "questions.md": QUESTIONS})
-    expect("humanReadablePlan=generate and no plan-human.md → step 4, brief H", run,
-           "4", "plan-human.md", 0)
+    expect("humanReadablePlan=generate, unvalidated → the plan is not owed yet",
+           run, "4a", "VALIDATOR", 0)
 
 
 # --- a /teamlead:cycle run whose own options never reached run_config.py ---
@@ -1181,7 +1207,8 @@ CASES = [
     case_plan_without_questions,
     case_questions_without_validation,
     case_answered_without_validation,
-    case_reported_validator_before_human_plan,
+    case_human_plan_comes_last,
+    case_open_design_rows_are_asked,
     case_design_fold_before_validation,
     case_autopilot_skips_user_stops_on_resume,
     case_needs_fix_without_fix_log,

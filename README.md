@@ -44,12 +44,12 @@ flowchart TD
       VALID["4a · teamlead:plan-validator, pass 1<br/>falsifies the plan against the real tree"]
       CODEXPR["4a · Codex plan review<br/>background, 10–20 min"]
       OPUSPR["4a · teamlead:plan-reviewer"]
-      HUMAN["4a · teamlead:writer<br/>plan-human.md"]
       LIVING["4a · teamlead:writer<br/>living ExecPlan sections"]
       PTRIAGE["5 · plan triage — coordinator<br/>plan-triage.md: CONFIRMED / WRONG / SETTLED / OPEN"]
       ASK{{"6 · ONE batch: open questions, design cards,<br/>the scope card · one AskUserQuestion card each, or 'go'"}}
       FIX["6b · teamlead:planner in Fix mode<br/>folds answers, CONFIRMED rows, the scope cut<br/>and the validator's findings into plan.md"]
       VALID2["6c · plan-validator, pass 2<br/>only when the Fix round added paths"]
+      HUMAN["6d · teamlead:writer<br/>plan-human.md, once everything is decided"]
       HOLD{{"6d · hold gate"}}
     end
 
@@ -82,7 +82,6 @@ flowchart TD
     PLANNER --> VALID
     PLANNER -.->|"codexPlanReview = always,<br/>or hard + complex=yes"| CODEXPR
     PLANNER -.->|"opusPlanReview = always, or<br/>fallback + Codex unavailable"| OPUSPR
-    PLANNER -.->|"humanReadablePlan ≠ off"| HUMAN
     PLANNER -.->|"complex = yes"| LIVING
     CODEXPR --> PTRIAGE
     OPUSPR --> PTRIAGE
@@ -90,10 +89,12 @@ flowchart TD
     PTRIAGE --> ASK
     PTRIAGE -.->|"adr_conflict = yes"| HALT
     ASK -.->|"answers, CONFIRMED findings or validator findings change the plan"| FIX
-    ASK -.->|"nothing to fold"| HOLD
+    ASK -.->|"nothing to fold"| HUMAN
     FIX -.->|"new_paths = yes"| VALID2
-    FIX --> HOLD
-    VALID2 --> HOLD
+    FIX --> HUMAN
+    VALID2 --> HUMAN
+    HUMAN -.->|"the plan leaves something undecided:<br/>no file, a question instead"| ASK
+    HUMAN -->|"skipped when humanReadablePlan = off"| HOLD
 
     HOLD -.->|"humanReadablePlan = pause ·<br/>CONFIRMED rows · complex with no design review"| YOU
     YOU --> BASE
@@ -123,7 +124,7 @@ flowchart TD
 
 Five workflow rules explain the diagram:
 
-- **Review before implementation.** Design reviews and the plan validator inspect the draft together at step 4a. Their questions, design choices and any scope cut reach you in one batch at step 6. Step 6b folds the answers and every finding into one Fix round. A second validator pass (6c) runs only if that round added paths. Its review-tag upgrades govern step 9.
+- **Review before implementation.** Design reviews and the plan validator inspect the draft together at step 4a. Their questions, design choices and any scope cut reach you in one batch at step 6. Step 6b folds the answers and every finding into one Fix round. A second validator pass (6c) runs only if that round added paths. The human-readable plan is written after all of that (6d); if its writer finds something still undecided, you get a question instead of a plan. Its review-tag upgrades govern step 9.
 - **Verify before expensive reviews.** A sonnet agent reruns the brief's commands, then the RED run and the mutation gate (`mutate.py`: a broken line the tests do not notice is a survivor, and any survivor fails the gate unless the user accepted it as equivalent). A failing suite or a surviving mutant therefore costs one small verification run instead of three opus reviews.
 - **One router.** `scripts/next.py $RUN` does one call per phase: it waits for the last dispatch, reads the run directory and git, and prints the exact prompts to spawn. The coordinator composes no prompt, counts no round, and judges no cap. It starts with a baseline verifier per stream at the base SHA, so a command already failing there is pre-existing.
 - **Gate the whole diff.** After triage approves every stream, Codex reviews the whole diff inside the run (the Opus `teamlead:code-reviewer` stands in when Codex cannot run). Triage folds its findings into rework rounds, and the gate loops until clean. Only rows you pick that are out of scope get a post-run follow-up.
@@ -167,8 +168,8 @@ A cycle can present four routine decisions, subject to the selected settings. Mi
 | # | Where | What you decide |
 | --- | --- | --- |
 | 1 | step 3a | The run options card. Current values are pre-marked — a chance to change your mind, not a form to fill in. |
-| 2 | step 6 | One batch: the planner's open questions, a card for any design finding that is a real choice, and the validator's scope card when it names a cut. `go` accepts every recommendation at once. |
-| 3 | step 6d | The hold gate: the plan is final and something wants your eyes on it. This is where `$RUN/plan-human.md` is worth reading. |
+| 2 | step 6 | One batch: the planner's open questions, a card for any design finding that is a real choice or that nobody could settle, and the validator's scope card when it names a cut. `go` accepts every recommendation at once. |
+| 3 | step 6d | The hold gate: the plan is final and something wants your eyes on it. `$RUN/plan-human.md` is written just before it, with every answer and correction already in, so it asks you nothing. |
 | 4 | `codex-review` step 4 | Which triaged out-of-scope findings to follow up. Optional: the in-loop gate already fixed the rest. |
 
 Worktree collisions and ambiguous bootstrap setup can require additional decisions.
@@ -200,7 +201,7 @@ The **Turns on** column names the diagram node the option controls.
 | `workflowProfile` | `--workflow-profile=<v>` | `standard` · `adaptive` | `standard` | Post-verification routing | `adaptive` pilots fewer stages for assessed small, low-risk tasks; preserves verification and independent cumulative final review. See [pilot protocol](references/adaptive-pilot.md). |
 | `codexPlanReview` | `--codex-plan-review=<v>` | `off` · `hard` · `always` | `always` | 4a Codex plan review | An independent [Codex](https://github.com/openai/codex) review of the plan, before any code exists. `hard` runs it only when the planner called the task complex. |
 | `opusPlanReview` | `--opus-plan-review=<v>` | `off` · `fallback` · `always` | `off` | 4a plan-reviewer | The same review by the in-session `teamlead:plan-reviewer`. `fallback` runs it only when Codex could not. |
-| `humanReadablePlan` | `--with-human-readable-plan=<v>` | `off` · `generate` · `pause` | `off` | 4a writer, and the 6d gate | Writes `$RUN/plan-human.md` — the plan as prose, for reading rather than for dispatch. `pause` also holds the run until you read it and answer. |
+| `humanReadablePlan` | `--with-human-readable-plan=<v>` | `off` · `generate` · `pause` | `off` | the 6d writer and gate | Writes `$RUN/plan-human.md` once, after your answers — the plan as prose, for reading rather than for dispatch. It lists changes only if you were already given it and it changed afterwards. `pause` also holds the run until you read it and answer. |
 | `securityReview` | `--security-review=<v>`, `--no-security-review` | `off` · `when-needed` · `on` | `when-needed` | 9 security review | The security reviewer at the end. `when-needed` spawns it only for workstreams the planner tagged as attacker-reachable. |
 | `perfReview` | `--perf-review=<v>`, `--no-perf-review` | `off` · `when-needed` · `on` | `when-needed` | 9 performance review | The performance reviewer. `when-needed` spawns it only for workstreams the planner tagged as on a hot path. |
 | `codexCodeReview` | `--codex-code-review=<v>` | `off` · `on` | `on` | 10a Codex final gate | After triage approves every stream, Codex reviews the whole diff inside the run. Its findings are triaged into rework rounds that share `reworkCap`, and the gate loops until clean. `off` skips the gate. |

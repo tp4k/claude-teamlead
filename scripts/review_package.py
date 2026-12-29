@@ -1022,9 +1022,10 @@ def build_prompt(ctx: dict) -> str:
         "round. For each confirmed defect, name its class in a few words, then "
         "search the change and the code it touches for the same mistake: sibling "
         "branches, the other callers, parallel implementations, the create, update "
-        "and retry paths. List every location that has it in that row's claim, and "
-        "say in `## Verified for this review` which siblings you checked and found "
-        "sound."
+        "and retry paths. List every location that has it in that row's claim, but "
+        "give locations this change broke and untouched pre-existing ones separate "
+        "rows, because they get different verdicts. Say in `## Verified for this "
+        "review` which siblings you checked and found sound."
     )
     add(
         "Compatibility claims need executable evidence from the actual supported "

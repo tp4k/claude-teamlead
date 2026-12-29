@@ -1234,6 +1234,7 @@ def case_the_review_covers_the_whole_change(tmp: Path) -> None:
             "A blocker found early is not a reason to stop",
             "search the change and the code it touches for the same mistake",
             "List every location that has it in that row's claim",
+            "untouched pre-existing ones separate rows",
             "Do not manufacture findings to meet a quota")),
         prompt[:500],
     )

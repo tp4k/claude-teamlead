@@ -123,6 +123,18 @@ def case_fabricated_git_files_are_not_a_worktree(tmp: Path) -> None:
         check(f"a `{name}` git would not resolve is not granted", enter(str(tree)),
               allow=False)
         (links / name).write_text(kept)
+    # `<file>/..` reads as a directory once normalised; git cannot follow it.
+    (tree / ".git").write_text(f"gitdir: {links}/HEAD/..\n")
+    check("a pointer through a file is not granted", enter(str(tree)), allow=False)
+    (tree / ".git").write_text(pointer)
+    for name, through in (("commondir", "HEAD/../../.."),
+                          ("gitdir", f"{links}/HEAD/../../../../../{tree.name}/.git")):
+        kept = (links / name).read_text()
+        (links / name).write_text(through + "\n")
+        check(f"a `{name}` through a file is not granted", enter(str(tree)),
+              allow=False)
+        (links / name).write_text(kept)
+    check("the restored links are granted again", enter(str(tree)), allow=True)
     (twin / ".git").unlink()
     (twin / ".git").symlink_to(tree / ".git")
     check("a directory whose `.git` is a symlink to a real tree's is not granted",

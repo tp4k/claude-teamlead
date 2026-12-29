@@ -1128,6 +1128,13 @@ def case_rounds_past_eleven_are_seen(tmp: Path) -> None:
     check("round 0 and zero-padded rounds are not rounds", odd.round_of(0) == 1,
           str(odd.round_of(0)))
     check("…and add no workstream to the roster", odd.roster == [1], str(odd.roster))
+    linked = mkrun(tmp / "linked", {"briefs/impl-ws1-r1.md": BRIEF})
+    for name in ("impl-ws1-r2.md", "impl-ws3-r1.md"):
+        (linked / "briefs" / name).symlink_to(linked / "gone.md")
+    dangling = Run(linked)
+    check("a dangling brief symlink is no round and no workstream",
+          (dangling.round_of(1), dangling.roster) == (1, [1]),
+          f"{dangling.round_of(1)}, {dangling.roster}")
 
 
 def case_workstream_zero_is_a_stream(tmp: Path) -> None:

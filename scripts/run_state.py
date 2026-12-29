@@ -139,7 +139,8 @@ class Run:
         found = {int(n) for n in WS_HEADING.findall(self.text("plan.md"))}
         if not found:
             found = {int(m.group(1)) for f in (self.run / "briefs").glob("impl-ws*.md")
-                     if (m := re.match(r"impl-ws(\d+)-r[1-9][0-9]*\.md$", f.name))}
+                     if (m := re.match(r"impl-ws(\d+)-r[1-9][0-9]*\.md$", f.name))
+                     and f.is_file()}
         return sorted(found) or [1]
 
     def axes(self, ws: int | None = None, rnd: int = 1) -> tuple[str, ...]:
@@ -237,7 +238,8 @@ class Run:
     def round_of(self, ws: int) -> int:
         """The highest round with a brief — the round actually in play."""
         rounds = [int(m.group(1)) for f in (self.run / "briefs").glob("impl-*.md")
-                  if (m := re.match(rf"impl-ws{ws}-r([1-9][0-9]*)\.md$", f.name))]
+                  if (m := re.match(rf"impl-ws{ws}-r([1-9][0-9]*)\.md$", f.name))
+                  and f.is_file()]
         return max(rounds, default=1)
 
 

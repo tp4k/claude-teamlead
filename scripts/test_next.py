@@ -2047,6 +2047,11 @@ def case_no_gate_retry_over_unverified_rework(tmp: Path) -> None:
     check("nor over rework that failed verification",
           r.code == 1 and "has not passed verification" in r.out, r.detail())
     w.verifier(1, 4)
+    w.put("mutation-r4.md", "cut off\n")
+    r = w.step("--retry-gate")
+    check("nor without a mutation result",
+          r.code == 1 and "has not passed verification" in r.out, r.detail())
+    w.mutation(1, 4)
     r = w.step("--retry-gate")
     check("once verified it is", "Codex gate 4" in r.out, r.detail())
     w.codex_review(4)
@@ -2056,6 +2061,26 @@ def case_no_gate_retry_over_unverified_rework(tmp: Path) -> None:
     r = w.step()
     check("...and that gate's rework is re-planned",
           r.kinds() == ["teamlead:planner"], r.detail())
+
+
+def case_a_refused_retry_forgets_no_running_implementer(tmp: Path) -> None:
+    w = World(tmp, streams=2, cap=75)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.rework_brief(1, 2)
+    w.rework_brief(2, 2)
+    w.gate_triage(1, "NEEDS_REWORK")
+    r = w.step()
+    both = r.kinds() == ["teamlead:implementer"] * 2
+    w.report(1, 2, [w.commit("round 2 of WS-1")])
+    r = w.step("--retry-gate")
+    check("a retry is refused while a sibling is still coding",
+          both and r.code == 1 and "Cannot retry gate" in r.out, r.detail())
+    r = w.step(timeout=1)
+    check("...and the next call still waits for that sibling",
+          not r.kinds() and "implementer-ws2-r2.md" in r.out, r.detail())
 
 
 def case_a_brief_the_planner_added_is_coded_too(tmp: Path) -> None:
@@ -3038,6 +3063,7 @@ CASES = [
     case_a_decision_that_needs_code_is_replanned,
     case_a_retry_restores_the_triage_of_an_unfinished_redo,
     case_no_gate_retry_over_unverified_rework,
+    case_a_refused_retry_forgets_no_running_implementer,
     case_a_brief_the_planner_added_is_coded_too,
     case_a_dead_gate_triage_reopens_no_docs_fix,
     case_the_replan_line_must_be_the_last,

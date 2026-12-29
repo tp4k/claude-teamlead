@@ -1247,6 +1247,17 @@ class Router:
                        "blocker, then run next.py <run> --retry-gate. This does not "
                        "consume a code-rework round.")
 
+    def refuse_retry(self, why: str) -> Plan:
+        """Halt a retry but keep the dispatch, whose agents may still be working.
+
+        Its rewrite baselines too, or the next call accepts the old report.
+        """
+        sent = as_dict(self.state.get("dispatch"))
+        return Plan(halt=f"Cannot retry gate {why}", code=1,
+                    expects=[Path(str(p)) for p in sent.get("expects", [])],
+                    rewritten={k: as_int(v) for k, v in
+                               as_dict(sent.get("rewritten")).items()})
+
     def archive_gate_briefs(self, g: int) -> Plan | None:
         """Retire the pending briefs of a gate whose triage is superseded or died."""
         started = as_int(self.gate_record(g).get("started_ns"))
@@ -1255,10 +1266,8 @@ class Router:
         rewritten = {k: as_int(v) for k, v in as_dict(sent.get("rewritten")).items()}
 
         def still_out(output: Path) -> Plan:
-            # Keep the rewrite baselines, or the next call accepts the old report.
-            return Plan(halt=f"Cannot retry gate while {output.name} is pending; "
-                        "wait for the dispatched writer first", code=1,
-                        expects=[Path(p) for p in expects], rewritten=rewritten)
+            return self.refuse_retry(f"while {output.name} is pending; "
+                                     "wait for the dispatched writer first")
 
         # The planner of a re-plan rewrites these briefs, so it must be done first.
         for output in (Path(p) for p in expects):
@@ -1298,7 +1307,7 @@ class Router:
                 brief.rename(archive / brief.name)
         return None
 
-    def require_verified_rework(self, g: int) -> None:
+    def unverified_rework(self, g: int) -> Plan | None:
         """A new gate must not review gate G's rework before its verifier passed."""
         started = as_int(self.gate_record(g).get("started_ns"))
         for ws, rnd in self.reported_rounds().items():
@@ -1309,10 +1318,11 @@ class Router:
             outcome = verdict(ver) if ver else ""
             if (outcome != "PASS" and not (
                     ver and outcome == "FAIL" and self.pre_existing(ver))
-                    or self.mutation(ws, rnd) == "FAIL"):
-                raise Halt(f"Cannot retry gate: {rep.name} has not passed "
-                           "verification yet. Call next.py without --retry-gate; "
-                           "the next gate follows once it has")
+                    or self.mutation(ws, rnd) != "PASS"):
+                return self.refuse_retry(
+                    f"while {rep.name} has not passed verification. Call next.py "
+                    "without --retry-gate; the next gate follows once it has")
+        return None
 
     def gate_plan(self) -> Plan:
         opts = run_state.options(self.r)
@@ -1327,8 +1337,7 @@ class Router:
             g = max(int(n) for n in gates)
             pkg = self.run / "codex-gate-package"
             log = pkg / "codex-gate-attempts.log"
-            self.require_verified_rework(g)
-            blocked = self.archive_gate_briefs(g)
+            blocked = self.unverified_rework(g) or self.archive_gate_briefs(g)
             if blocked is not None:
                 return blocked
             # An unfinished redo replaces nothing: its notes are read from here.

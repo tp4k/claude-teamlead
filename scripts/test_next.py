@@ -2097,7 +2097,9 @@ def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
                 "Verdict: NEEDS_REWORK\n\nVERDICT: APPROVED\n",
                 "> Verdict: APPROVED\n", "Verdict: **APPROVED** | STOP\n",
                 "Verdict:\nAPPROVED\n", "Verdict: APPROVED / NEEDS_REWORK\n",
-                "Verdict: APPROVED or STOP\n",
+                "Verdict: APPROVED or STOP\n", "Verdict: APPROVED |\n",
+                "Verdict: APPROVED | NEEDS_RE\n", "Verdict: APPROVED2\n",
+                "Verdict: APPROVED (or STOP)\n",
                 "Verdict: APPROVED\nVERDICT: NEEDS_REWORK | STOP\n",
                 "recommended: ship it\nVerdict: APPROVED\nVERDICT: NEEDS_REWORK\n"):
         w.put("triage-gate-r4.md", cut)
@@ -2160,6 +2162,7 @@ def case_a_rerun_gate_triage_starts_without_old_briefs(tmp: Path) -> None:
     r = w.step("--redo")
     check("when that dies between two briefs, neither is coded and it runs again",
           r.kinds() == ["teamlead:triage"]
+          and str(old[0]) in r.out and "carry over every demoted row" in r.out
           and "D9 r1: decline" in w.read("current-decisions.md"), r.detail())
     w.rework_brief(1, 2)
     w.rework_brief(2, 2)

@@ -1438,7 +1438,7 @@ class Router:
             return plan
         return self.gate_run(k + 1) if done else None
 
-    def gate_prompt(self, g: int, review: str, old: Path | None = None) -> Spawn:
+    def gate_prompt(self, g: int, review: str) -> Spawn:
         out = self.run / f"triage-gate-r{g}.md"
         rounds = self.reported_rounds()
         rows = "; ".join(
@@ -1458,10 +1458,14 @@ class Router:
             f"Output: write {out} and, on NEEDS_REWORK, the briefs above; return "
             "the two-line VERDICT block.",
         ]
-        if old:
-            lines.insert(3, f"The earlier triage {old} says NEEDS_REWORK but wrote no "
-                         "rework brief: write the briefs now (or change the "
-                         "verdict if there is nothing to rework).")
+        redone = sorted(self.run.glob(
+            f"report-history/gate-r{g}-redo-*/triage-gate-r{g}.md"))
+        if redone:
+            lines.insert(3, f"The earlier triage {redone[-1]} says NEEDS_REWORK but "
+                         "wrote no rework brief: write the briefs now (or change the "
+                         "verdict if there is nothing to rework). Your file replaces "
+                         "it, so carry over every demoted row and Note that still "
+                         "holds.")
         return Spawn("teamlead:triage", "\n".join(lines), out)
 
     def gate_triage_redo(self, g: int) -> Plan:
@@ -1475,9 +1479,9 @@ class Router:
         archive = self.run / "report-history" / f"gate-r{g}-redo-{time.time_ns()}"
         archive.mkdir(parents=True)
         tri = self.run / f"triage-gate-r{g}.md"
-        old = tri.rename(archive / tri.name)
+        tri.rename(archive / tri.name)
         plan = Plan(step=f"triage (rework brief missing) — gate {g}")
-        plan.spawns.append(self.gate_prompt(g, review, old))
+        plan.spawns.append(self.gate_prompt(g, review))
         return plan
 
     def gate_run(self, g: int) -> Plan:

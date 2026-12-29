@@ -104,7 +104,9 @@ def named_by_flag(root: Path, command: str) -> bool:
     # shortcut: a prompt quoting the flag with this copy's path also matches; read
     # argv natively if that ever hides a stale copy.
     given = re.findall(r"--plugin-dir[ =](/\S*)(?= +-|$)", command)
-    return any(os.path.realpath(p) == os.path.realpath(root) for p in given)
+    # realpath alone also resolves `<missing>/..`, which names no directory.
+    return any(os.path.isdir(p) and os.path.realpath(p) == os.path.realpath(root)
+               for p in given)
 
 
 def refusal(root: Path, copies: list[Path]) -> str:

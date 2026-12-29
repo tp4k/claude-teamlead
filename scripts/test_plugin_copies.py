@@ -136,6 +136,7 @@ def case_new_run_refuses(tmp: Path) -> None:
 def case_flag_must_name_this_copy(tmp: Path) -> None:
     root = tmp / "branch"
     root.mkdir()
+    (root / "file").touch()
     (tmp / "link").symlink_to(root)
     rows = [
         (f"claude --plugin-dir {root}", True),
@@ -147,6 +148,8 @@ def case_flag_must_name_this_copy(tmp: Path) -> None:
         (f"claude --plugin-dir {tmp}/other /cmd ../../branch", False),
         (f"claude --plugin-dir {root}\nmore prompt text", False),
         (f"claude --plugin-dir {root}/sub", False),
+        (f"claude --plugin-dir {root}/missing/..", False),
+        (f"claude --plugin-dir {root}/file/..", False),
         (f"claude --add-dir {root}", False),
         ("claude", False),
         ("", False),
@@ -154,6 +157,11 @@ def case_flag_must_name_this_copy(tmp: Path) -> None:
     wrong = [c for c, want in rows if plugin_copies.named_by_flag(root, c) != want]
     check("only --plugin-dir with exactly this copy's path counts", not wrong,
           f"wrong={wrong}")
+    spaced = tmp / "my branch"
+    spaced.mkdir()
+    check("a path with a space is refused, as README says",
+          not plugin_copies.named_by_flag(spaced, f"claude --plugin-dir {spaced}"),
+          str(spaced))
 
 
 def case_new_run_accepts_plugin_dir(tmp: Path) -> None:
@@ -162,8 +170,10 @@ def case_new_run_accepts_plugin_dir(tmp: Path) -> None:
     mkplugin(tmp / "skills" / "shadow", name=ours["name"])
     repo = tmp / "repo"
     repo.mkdir()
+    link = tmp / "this-copy"  # the checkout's own path may have a space
+    link.symlink_to(HERE.parent)
     exits = {}
-    for flag, path in (("--plugin-dir", HERE.parent), ("--add-dir", HERE.parent)):
+    for flag, path in (("--plugin-dir", link), ("--add-dir", link)):
         # Stands in for the `claude` process: only its command line is read.
         session = subprocess.Popen([sys.executable, "-c", "input()", flag, str(path)],
                                    stdin=subprocess.PIPE)

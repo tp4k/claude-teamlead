@@ -1892,6 +1892,95 @@ def case_gate_rework_shares_cap(tmp: Path) -> None:
           and not (w.run / "briefs" / "impl-ws1-r5.md").exists(), r.detail())
 
 
+def gate_reworks(w: World, first: int, last: int) -> list[Result]:
+    """Gates `first`..`last` each ask for code rework; the step after each triage.
+
+    The rework of every gate but the last is finished too.
+    """
+    out = []
+    for k in range(first, last + 1):
+        w.step()
+        w.codex_review(k)
+        w.step()
+        w.gate_triage(k, "NEEDS_REWORK")
+        w.rework_brief(1, k + 1)
+        out.append(w.step())
+        if k < last:
+            w.gate_round(1, k + 1)
+    return out
+
+
+def case_every_fourth_gate_is_replanned_once(tmp: Path) -> None:
+    w = World(tmp / "loop", cap=75)
+    all_approved(w)
+    steps = gate_reworks(w, 1, 4)
+    check("gates 1-3 go straight to the implementer, gate 4 to the planner",
+          [r.kinds() for r in steps] == [["teamlead:implementer"]] * 3
+          + [["teamlead:planner"]]
+          and "Gate re-plan mode" in steps[3].spawns()[0][1]
+          and "gate-replan-r4.md" in steps[3].out, steps[3].detail())
+    r = w.step("--redo")
+    check("a resume before the re-plan is written asks for it again",
+          r.kinds() == ["teamlead:planner"], r.detail())
+    w.put("gate-replan-r4.md", "# Causes\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("the written re-plan leads to the implementer, in the same round 5",
+          r.kinds() == ["teamlead:implementer"]
+          and "briefs/impl-ws1-r5.md" in r.spawns()[0][1], r.detail())
+    w.gate_round(1, 5)
+    steps = gate_reworks(w, 5, 8)
+    check("gates 5-7 are not re-planned, gate 8 is",
+          [r.kinds() for r in steps] == [["teamlead:implementer"]] * 3
+          + [["teamlead:planner"]], steps[-1].detail())
+
+
+def case_a_replan_asks_only_about_agreed_scope(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.put("gate-replan-r4.md", "# Causes\n\nwhich one?\n")
+    r = w.step()
+    check("a re-plan without its routing line halts",
+          r.code == 1 and "SCOPE_CHANGE" in r.out and not r.kinds(), r.detail())
+    replan = w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
+    r = w.step()
+    check("a scope change halts for the user and dispatches nobody",
+          r.code == 1 and "replan 4:" in r.out and not r.kinds(), r.detail())
+    w.put("questions.md", w.read("questions.md") + "\n## Answers\nreplan 4: drop X\n")
+    r = w.step()
+    check("the answer goes back to the planner, not to the implementer",
+          r.kinds() == ["teamlead:planner"]
+          and "including `replan 4:`" in r.spawns()[0][1], r.detail())
+    replan.write_text("Drop Y too?\n\nSCOPE_CHANGE: yes\n")
+    r = w.step()
+    check("a second question is not taken as answered by the first answer",
+          r.code == 1 and "replan 4:" in r.out and not r.kinds(), r.detail())
+    replan.write_text("Dropped X.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("the settled re-plan continues to the implementer",
+          r.kinds() == ["teamlead:implementer"], r.detail())
+
+
+def case_no_replan_without_code_rework(tmp: Path) -> None:
+    w = World(tmp / "docs", cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 3)
+    w.gate_round(1, 4)
+    w.step()
+    w.codex_review(4)
+    w.step()
+    w.gate_triage(4, "NEEDS_REWORK")
+    w.put("briefs/docs-ws1-r4.md", "# docs\n")
+    r = w.step()
+    check("a docs-only gate 4 goes to the writer, not the planner",
+          r.kinds() == ["teamlead:writer"], r.detail())
+    w = World(tmp / "cap", cap=3)
+    all_approved(w)
+    r = gate_reworks(w, 1, 4)[-1]
+    check("at reworkCap the run halts without paying for a re-plan",
+          r.code == 1 and "cap" in r.out and not r.kinds(), r.detail())
+
+
 def case_gate_triage_unreadable_or_stop_halts(tmp: Path) -> None:
     w = World(tmp / "stop")
     all_approved(w)
@@ -2564,6 +2653,9 @@ CASES = [
     case_gate_loops_until_clean,
     case_gate_triage_is_stale_after_new_commits,
     case_gate_rework_shares_cap,
+    case_every_fourth_gate_is_replanned_once,
+    case_a_replan_asks_only_about_agreed_scope,
+    case_no_replan_without_code_rework,
     case_gate_triage_unreadable_or_stop_halts,
     case_gate_docs_fix_reruns_the_gate,
     case_gate_docs_fix_commit_none_reruns_the_gate,

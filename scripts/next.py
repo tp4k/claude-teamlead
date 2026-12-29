@@ -56,7 +56,10 @@ and the head each Codex gate saw):
     gate. The gate (codexCodeReview) packages the whole diff, waits for
     run_codex_review.py, falls back to the Opus reviewer when Codex failed
     (opusCodeReview), has it triaged, and loops through rework rounds until a
-    gate triage at the current HEAD has no blocking row. Then the ledger
+    gate triage at the current HEAD has no blocking row. Code rework from
+    gates 4, 8, 12, … first goes to the planner, which regroups the findings by
+    root cause (gate-replan-r<k>.md); it halts only on `SCOPE_CHANGE: yes`.
+    Then the ledger
     (`ledger.py apply`, when deferred-rows.md exists) and the final report.
 
 Output, one item per line after `RUN=` and `repo=`:
@@ -103,6 +106,8 @@ from run_state import Run, cap_reached, verdict
 
 APPROVED_LIKE = ("APPROVED", "APPROVED_WITH_NOTES")
 LOGGED = ("NEEDS_DECISION", "NEEDS_REWORK")
+# Code rework at gates 4, 8, 12, … is re-planned by root cause before it is coded.
+REPLAN_EVERY = 4
 STAGES = {"baseline": 0, "implement": 1, "verify": 2, "review": 3,
           "triage": 4, "triage-redo": 4, "writer": 5, "wait": 99}
 STAGE_LABEL = {"baseline": "baseline verification", "implement": "implementer",
@@ -1336,6 +1341,51 @@ class Router:
                     return self.gate_triage_redo(k)
         return self.gate_run(k + 1)
 
+    def gate_replan(self) -> Plan | None:
+        """The planner round owed before gate K's code rework, K = 4, 8, 12, ….
+
+        Its report file is what records the round, so it survives a resume; it
+        writes no new round, so it uses up no rework.
+        """
+        k = self.last_gate_triage()
+        tri = self.run / f"triage-gate-r{k}.md"
+        latest = max((int(n) for n in self.gates()), default=0)
+        if not k or k % REPLAN_EVERY or latest > k or verdict(tri) != "NEEDS_REWORK":
+            return None
+        head = self.head()
+        if self.between(str(self.gate_record(k).get("head") or head), head):
+            return None  # the rework is already under way
+        out = self.run / f"gate-replan-r{k}.md"
+        text = out.read_text(errors="replace") if out.exists() else ""
+        change = re.findall(r"^SCOPE_CHANGE: (yes|no)\b", text, re.M)
+        if out.exists() and not change:
+            raise Halt(f"{out.name} has no `SCOPE_CHANGE: yes|no` line: read it, "
+                       "append the line yourself, then call again")
+        if change and change[-1] == "no":
+            return None
+        answers = self.run / "questions.md"
+        if change and not (
+                re.search(rf"^replan {k}: *\S", run_state.given_answers(
+                    self.r.text("questions.md")), re.M)
+                and answers.stat().st_mtime_ns > out.stat().st_mtime_ns):
+            raise Halt(f"{out.name} says the root-cause fix changes the agreed scope: "
+                       "ask the user its question, append `replan "
+                       f"{k}: <choice>` under ## Answers in questions.md, then "
+                       "call again")
+        plan = Plan(step=f"re-plan by root cause — gate {k}")
+        plan.spawns.append(Spawn("teamlead:planner", "\n".join([
+            'Gate re-plan: follow the "## Gate re-plan mode" section of your role '
+            "file, not its main body.",
+            f"$RUN = {self.run}. Repo: {self.repo}. Gate: {k}.",
+            f"Inputs: {self.run}/triage-gate-r*.md, {self.run}/plan.md, the pending "
+            f"rework briefs {tri.name} names, {self.run}/questions.md for every "
+            f"answer{f', including `replan {k}:`' if change else ''}.",
+            f"Output: write {out} LAST; return its SCOPE_CHANGE line.",
+        ]), out))
+        if change:
+            plan.rewritten[str(out)] = out.stat().st_mtime_ns
+        return plan
+
     def gate_docs(self, k: int, rec: dict[str, object]) -> Plan | None:
         """The writer a gate triage asked for; the next gate once it has run."""
         started = as_int(rec.get("started_ns"))
@@ -1513,6 +1563,8 @@ class Router:
         plan = self.stream_plan()
         if plan is None:
             plan = self.fix_plan() or self.gate_plan()
+        elif any(s.kind == "teamlead:implementer" for s in plan.spawns):
+            plan = self.gate_replan() or plan
         return plan
 
 

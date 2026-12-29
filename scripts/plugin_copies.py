@@ -89,7 +89,8 @@ def session_command() -> str:
         return ""
     try:
         r = subprocess.run(["ps", "-ww", "-o", "args=", "-p", pid],
-                           capture_output=True, text=True, check=False, timeout=10)
+                           capture_output=True, text=True, errors="replace",
+                           check=False, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return ""
     return r.stdout.strip()

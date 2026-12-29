@@ -977,6 +977,11 @@ def replan_answered(r: Run, k: int) -> bool:
     return any(g == k for g, _ in replan_answers(r.text("questions.md")))
 
 
+def router_written(brief: Path) -> bool:
+    """Whether next.py wrote this rework brief itself, after a failed verification."""
+    return "Written by next.py" in brief.read_text(errors="replace")
+
+
 def replan_owed(r: Run) -> tuple[int, str]:
     """(gate, what) the newest gate still needs before its rework is coded.
 
@@ -985,21 +990,23 @@ def replan_owed(r: Run) -> tuple[int, str]:
     `replan`: the user answered its scope question. `ask`: that question is open.
     `line`: the report does not end in its routing line. "": nothing is owed.
     Commits prove nothing here, since a coordinator-fix moves HEAD too; an
-    implementer report newer than the gate does.
+    implementer report newer than the gate does. A brief next.py wrote after a
+    failed verification is whole and no gate's rework, so nothing is owed for it.
     """
     k, started = newest_gate(r)
     coded = any(p.stat().st_mtime_ns > started
                 for p in r.run.glob("implementer-*.md"))
     decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
+    briefs = [r.brief(ws, r.round_of(ws)) for ws in r.roster
+              if r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None]
+    from_triage = [b for b in briefs if not router_written(b)]
     if k and not decided:
-        return k, "" if coded else "triage"
+        return k, "" if coded or (briefs and not from_triage) else "triage"
     out = r.run / f"gate-replan-r{k}.md"
     # A recommended choice that needs code comes as NEEDS_DECISION with a brief,
     # which a re-plan may have deleted since.
-    rework = decided == "NEEDS_REWORK" or (decided == "NEEDS_DECISION" and (
-        out.exists() or any(
-            r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None
-            for ws in r.roster)))
+    rework = decided == "NEEDS_REWORK" or (
+        decided == "NEEDS_DECISION" and (out.exists() or bool(from_triage)))
     if not k or k % REPLAN_EVERY or not rework:
         return k, ""
     if not out.exists():

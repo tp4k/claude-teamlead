@@ -2195,6 +2195,40 @@ def case_a_workstream_can_hand_all_its_findings_over(tmp: Path) -> None:
     check("...and the next gate follows", "Codex gate 5" in r.out, r.detail())
 
 
+def case_a_failed_verification_is_no_gate_rework(tmp: Path) -> None:
+    # Gate 1 without its triage; gate 4 with a decision that needs no code.
+    for gate in (1, 4):
+        w = World(tmp / str(gate), cap=75)
+        all_approved(w)
+        rnd = 1
+        if gate == 4:
+            gate_reworks(w, 1, 3)
+            w.gate_round(1, 4)
+            rnd = 4
+        w.step()
+        if gate == 4:
+            w.codex_review(4)
+            w.step()
+            w.gate_triage(4, "NEEDS_DECISION", "recommended: keep half-up")
+        else:  # an adaptive run has no stream triage, so its verifier decides
+            (w.run / "triage-r1.md").unlink()
+        w.verifier(1, rnd, "FAIL")
+        for _ in range(2):
+            r = w.step("--redo")
+            check(f"gate {gate}: a brief next.py wrote goes to its implementer",
+                  r.kinds() == ["teamlead:implementer"]
+                  and (w.run / "briefs" / f"impl-ws1-r{rnd + 1}.md").exists(),
+                  r.detail())
+        check(f"gate {gate}: and the spawn gate lets that implementer start",
+              run_state.replan_gap(run_state.Run(w.run)) is None, "")
+        w.gate_round(1, rnd + 1)
+        r = w.step()
+        # Standard mode reviews gate 1's fixture as a stream round first.
+        check(f"gate {gate}: once it is verified, its review follows",
+              ("reviewers — WS-1 round 2" if gate == 1 else "Codex gate 5") in r.out,
+              r.detail())
+
+
 def case_a_blank_rework_cause_is_still_dispatched(tmp: Path) -> None:
     w = World(tmp, cap=75)
     all_approved(w)
@@ -3201,6 +3235,7 @@ CASES = [
     case_an_answer_can_leave_nothing_to_code,
     case_an_interrupted_state_write_keeps_the_scope_question,
     case_a_workstream_can_hand_all_its_findings_over,
+    case_a_failed_verification_is_no_gate_rework,
     case_a_blank_rework_cause_is_still_dispatched,
     case_a_brief_the_planner_added_is_coded_too,
     case_a_dead_gate_triage_reopens_no_docs_fix,

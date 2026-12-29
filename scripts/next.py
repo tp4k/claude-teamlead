@@ -797,7 +797,7 @@ class Router:
             return False
         if nxt.exists():
             if (self.r.report(ws, rnd + 1) is not None
-                    or "Written by next.py" not in nxt.read_text(errors="replace")):
+                    or not run_state.router_written(nxt)):
                 return False
         elif not cap_reached(rnd, self.r.cap):
             return False

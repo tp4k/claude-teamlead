@@ -237,7 +237,7 @@ class Run:
     def round_of(self, ws: int) -> int:
         """The highest round with a brief — the round actually in play."""
         rounds = [int(m.group(1)) for f in (self.run / "briefs").glob("impl-*.md")
-                  if (m := re.match(rf"impl-ws{ws}-r(\d+)\.md$", f.name))]
+                  if (m := re.match(rf"impl-ws{ws}-r([1-9]\d*)\.md$", f.name))]
         return max(rounds, default=1)
 
 

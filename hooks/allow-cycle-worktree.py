@@ -52,7 +52,9 @@ def linked_tree(tree: Path) -> bool:
     honours that repo's config, and `core.fsmonitor` there is a command.
     """
     try:
-        dot_git = (tree / ".git").resolve()
+        dot_git = tree / ".git"
+        if dot_git.is_symlink():  # would borrow another tree's registration
+            return False
         pointer = dot_git.read_text().strip()
         if not pointer.startswith("gitdir:"):
             return False
@@ -64,8 +66,10 @@ def linked_tree(tree: Path) -> bool:
         return (
             admin.parent == common / "worktrees"
             and back == dot_git
+            and (admin / "HEAD").is_file()
             and (common / "HEAD").is_file()
             and (common / "objects").is_dir()
+            and (common / "refs").is_dir()
         )
     except OSError:
         return False

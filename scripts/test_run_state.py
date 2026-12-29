@@ -1122,6 +1122,10 @@ def case_rounds_past_eleven_are_seen(tmp: Path) -> None:
     check("round_of reads the highest brief, past round 11 and per stream",
           (run.round_of(1), run.round_of(11), run.round_of(2)) == (23, 40, 1),
           f"{run.round_of(1)}, {run.round_of(11)}, {run.round_of(2)}")
+    odd = Run(mkrun(tmp / "odd", {"briefs/impl-ws0-r0.md": BRIEF,
+                                  "briefs/impl-ws0-r060.md": BRIEF}))
+    check("round 0 and zero-padded rounds are not rounds", odd.round_of(0) == 1,
+          str(odd.round_of(0)))
 
 
 def case_workstream_zero_is_a_stream(tmp: Path) -> None:
@@ -1132,6 +1136,13 @@ def case_workstream_zero_is_a_stream(tmp: Path) -> None:
     check("a specialist skipped for WS-0 is not expected of it",
           "security" in before and "security" not in run.axes(0, 1)
           and "security" in run.axes(), f"{before} {run.axes(0, 1)} {run.axes()}")
+    again = Run(mkrun(tmp / "carried", {
+        "briefs/impl-ws0-r2.md": BRIEF,
+        "triage-ws0-r1.md": "VERDICT: NEEDS_REWORK rows=1\n\n## Re-review set\n"
+                            "security: carried — APPROVED (carried from round 1)\n"}))
+    check("a specialist carried for WS-0 is not expected of its rework round",
+          "security" not in again.axes(0, 2) and "security" in again.axes(0, 1),
+          f"{again.axes(0, 1)} {again.axes(0, 2)}")
 
 
 CASES = [

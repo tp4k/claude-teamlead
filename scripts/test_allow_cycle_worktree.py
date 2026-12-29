@@ -111,6 +111,21 @@ def case_fabricated_git_files_are_not_a_worktree(tmp: Path) -> None:
     (twin / ".git").write_text((tree / ".git").read_text())
     check("a directory claiming a real tree's admin dir is not granted",
           enter(str(twin)), allow=False)
+    (twin / ".git").unlink()
+    (twin / ".git").symlink_to(tree / ".git")
+    check("a directory whose `.git` is a symlink to a real tree's is not granted",
+          enter(str(twin)), allow=False)
+
+
+def case_incomplete_metadata_is_not_a_worktree(tmp: Path) -> None:
+    """The right layout, with a part git itself requires taken away."""
+    for part in ("repo/.git/worktrees/repo-slug/HEAD", "repo/.git/refs"):
+        base = tmp / Path(part).name
+        base.mkdir()
+        _, tree = fixture(base)
+        (base / part).rename(base / "gone")
+        check(f"a tree whose repository lacks {part} is not granted",
+              enter(str(tree)), allow=False)
 
 
 CASES = [
@@ -118,6 +133,7 @@ CASES = [
     case_everything_else_gets_no_decision,
     case_a_removed_tree_loses_the_grant,
     case_fabricated_git_files_are_not_a_worktree,
+    case_incomplete_metadata_is_not_a_worktree,
 ]
 
 

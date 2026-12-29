@@ -673,6 +673,13 @@ def case_probes_file_reaches_the_mutation_gate(tmp: Path) -> None:
           router.probes(0, 1) == w3.run / "probes-ws0-r1.json"
           and router.probes(0, 0) is None,
           f"{router.probes(0, 1)} {router.probes(0, 0)}")
+    waiver = w3.put("equivalents-ws0.json", json.dumps([
+        {"file": "app.py", "op": "delete-line", "line_text": "x = 2", "mutated": "",
+         "reason": "dead store", "decision": "D-7 accept"}]))
+    w3.put("decisions-log.md", "- D-7 accept: user\n")
+    check("WS-0 keeps its waivers; a coordinator-fix verification has none",
+          router.equivalents(0, 1) == waiver and router.equivalents(0, 0) is None,
+          f"{router.equivalents(0, 1)} {router.equivalents(0, 0)}")
 
 
 def case_implementer_files_use_the_ws_name(tmp: Path) -> None:

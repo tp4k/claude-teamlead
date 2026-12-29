@@ -985,13 +985,15 @@ def replan_owed(r: Run) -> tuple[int, str]:
     decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
     if k and not decided:
         return k, "" if coded else "triage"
-    # A recommended choice that needs code comes as NEEDS_DECISION with a brief.
-    rework = decided == "NEEDS_REWORK" or (decided == "NEEDS_DECISION" and any(
-        r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None
-        for ws in r.roster))
+    out = r.run / f"gate-replan-r{k}.md"
+    # A recommended choice that needs code comes as NEEDS_DECISION with a brief,
+    # which a re-plan may have deleted since.
+    rework = decided == "NEEDS_REWORK" or (decided == "NEEDS_DECISION" and (
+        out.exists() or any(
+            r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None
+            for ws in r.roster)))
     if not k or k % REPLAN_EVERY or not rework:
         return k, ""
-    out = r.run / f"gate-replan-r{k}.md"
     if not out.exists():
         return k, "" if coded else "plan"
     last = r.text(out.name).rstrip().rpartition("\n")[2].rstrip()

@@ -2084,28 +2084,51 @@ def case_a_refused_retry_forgets_no_running_implementer(tmp: Path) -> None:
 
 
 def case_an_answer_can_leave_nothing_to_code(tmp: Path) -> None:
-    for name, answer in (("answered", "\n## Answers\nreplan 4: X is dropped\n"),
-                         ("unanswered", "")):
-        w = World(tmp / name, cap=75)
+    question, settled = "Drop X?\n\nSCOPE_CHANGE: yes\n", "None.\n\nSCOPE_CHANGE: no\n"
+    for verdict in ("NEEDS_REWORK", "NEEDS_DECISION"):
+        w = World(tmp / verdict, cap=75)
         all_approved(w)
         gate_reworks(w, 1, 4)
-        if answer:
-            w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
-            w.put("questions.md", w.read("questions.md") + answer)
-            w.step()
+        w.gate_triage(4, verdict)
+        w.put("gate-replan-r4.md", question)
+        w.put("questions.md", w.read("questions.md")
+              + "\n## Answers\nreplan 4: X is dropped\n")
+        w.step()
         (w.run / "briefs" / "impl-ws1-r5.md").unlink()
-        w.put("gate-replan-r4.md", "Nothing left.\n\nSCOPE_CHANGE: no\n")
+        r = w.step("--redo")
+        check(f"{verdict}: a planner that died after deleting the brief runs again",
+              r.kinds() == ["teamlead:planner"] and "none left" in r.out, r.detail())
+        r = w.step("--retry-gate")
+        check(f"{verdict}: --retry-gate does not skip that planner",
+              "Codex gate 5" not in r.out, r.detail())
+        w.put("gate-replan-r4.md", "Half a rep")
+        r = w.step("--redo")
+        check(f"{verdict}: nor does a report without its line lead to the next gate",
+              "Codex gate 5" not in r.out and "SCOPE_CHANGE" in r.out, r.detail())
+        w.put("gate-replan-r4.md", settled)
         r = w.step()
-        if answer:
-            check("a scope answer that settles every finding leads to the next gate",
-                  not r.kinds() and "Codex gate 5" in r.out, r.detail())
-            w.codex_review(5)
-            r = w.step()
-            check("...whose triage follows as usual", r.kinds() == ["teamlead:triage"]
-                  and "Gate: 5." in r.out, r.detail())
-        else:
-            check("a planner that loses the briefs without an answer skips nothing",
-                  r.kinds() == ["teamlead:triage"] and "gate 4" in r.out, r.detail())
+        check(f"{verdict}: an answer that settles every finding leads to the next gate",
+              not r.kinds() and "Codex gate 5" in r.out, r.detail())
+        w.codex_review(5)
+        r = w.step()
+        check("...whose triage follows as usual", r.kinds() == ["teamlead:triage"]
+              and "Gate: 5." in r.out, r.detail())
+
+        w = World(tmp / f"{verdict}-unanswered", cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 4)
+        w.gate_triage(4, verdict)
+        (w.run / "briefs" / "impl-ws1-r5.md").unlink()
+        w.put("gate-replan-r4.md", settled)
+        r = w.step()
+        check(f"{verdict}: a planner that loses the briefs without an answer skips "
+              "nothing", r.kinds() == ["teamlead:triage"] and "gate 4" in r.out,
+              r.detail())
+        w.gate_triage(4, verdict)
+        w.rework_brief(1, 5)
+        r = w.step()
+        check("...and the brief triage writes again gets its own re-plan",
+              r.kinds() == ["teamlead:planner"], r.detail())
 
 
 def case_a_brief_the_planner_added_is_coded_too(tmp: Path) -> None:
@@ -2270,7 +2293,7 @@ def case_a_rerun_gate_triage_starts_without_old_briefs(tmp: Path) -> None:
     r = w.step()
     old = list(w.run.glob("report-history/gate-r1-*/triage-gate-r1.md"))
     check("a gate triage that wrote no brief is asked again, with its old text",
-          r.kinds() == ["teamlead:triage"] and "wrote no rework brief" in r.out
+          r.kinds() == ["teamlead:triage"] and "no rework brief is left" in r.out
           and len(old) == 1 and str(old[0]) in r.out, r.detail())
     check("...and the decisions it recorded stay current",
           "D9 r1: decline" in w.read("current-decisions.md"),

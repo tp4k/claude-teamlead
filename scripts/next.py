@@ -1277,9 +1277,10 @@ class Router:
                 return still_out(output)
         # Those briefs carry the user's scope answer and the corrected constraints,
         # which no later triage would write again.
-        if (self.run / f"gate-replan-r{g}.md").exists() and any(
-                self.r.brief(ws, rnd + 1).exists()
-                for ws, rnd in self.reported_rounds().items()):
+        if (self.run / f"gate-replan-r{g}.md").exists() and (
+                run_state.replan_owed(self.r)[1] or any(
+                    self.r.brief(ws, rnd + 1).exists()
+                    for ws, rnd in self.reported_rounds().items())):
             return self.refuse_retry(
                 f"while the rework of its re-plan (gate-replan-r{g}.md) is not "
                 "coded: call next.py without --retry-gate and finish it")
@@ -1360,6 +1361,11 @@ class Router:
             tv = self.gate_verdict(k)
             if tv == "STOP":
                 raise Halt(f"{tri.name} says STOP: read it and take it to the user")
+            # A planner that died after deleting the last brief still owes its report.
+            replanned = (self.run / f"gate-replan-r{k}.md").exists()
+            plan = self.gate_replan() if replanned else None
+            if plan is not None:
+                return plan
             rec = self.gate_record(k)
             gate_head = str(rec.get("head") or self.head())
             past = self.between(gate_head, self.head())
@@ -1370,14 +1376,13 @@ class Router:
                 plan = self.gate_docs(k, rec)
                 if plan is not None:
                     return plan
+                # The user's scope answer left nothing to code: review again under it.
+                if replanned and run_state.replan_answered(self.r, k):
+                    return self.gate_run(k + 1)
+                if tv == "NEEDS_REWORK" or replanned:
+                    return self.gate_triage_redo(k)
                 if tv == "NEEDS_DECISION":
                     return self.close()
-                # The user's scope answer left nothing to code: review again under it.
-                if ((self.run / f"gate-replan-r{k}.md").exists()
-                        and run_state.replan_answered(self.r, k)):
-                    return self.gate_run(k + 1)
-                if tv == "NEEDS_REWORK":
-                    return self.gate_triage_redo(k)
         return self.gate_run(k + 1)
 
     def reported_rounds(self) -> dict[int, int]:
@@ -1446,7 +1451,8 @@ class Router:
             f"Inputs: {self.run}/triage-gate-r*.md (newest: {tri.name}), "
             f"{self.run}/plan.md, {self.run}/questions.md for every "
             f"answer{asked}.",
-            f"Pending rework briefs to rewrite: {', '.join(pending)}.",
+            f"Pending rework briefs to rewrite: "
+            f"{', '.join(pending) or 'none left'}.",
             "Briefs you may add, one per other workstream: "
             f"{'; '.join(spare) or 'none'}.",
             f"Output: write {out} LAST; return its SCOPE_CHANGE line.",
@@ -1504,11 +1510,11 @@ class Router:
         ]
         redone = self.redone_triages(g)
         if redone:
-            lines.insert(3, f"The earlier triage {redone[-1]} says NEEDS_REWORK but "
-                         "wrote no rework brief: write the briefs now (or change the "
-                         "verdict if there is nothing to rework). Your file replaces "
-                         "it, so carry over every demoted row and Note that still "
-                         "holds.")
+            lines.insert(3, f"The earlier triage {redone[-1]} asks for rework, "
+                         "but no rework brief is left: write the briefs now (or "
+                         "change the verdict if there is nothing to rework). Your "
+                         "file replaces it, so carry over every demoted row and "
+                         "Note that still holds.")
         return Spawn("teamlead:triage", "\n".join(lines), out)
 
     def gate_triage_redo(self, g: int) -> Plan:
@@ -1523,6 +1529,10 @@ class Router:
         archive.mkdir(parents=True)
         tri = self.run / f"triage-gate-r{g}.md"
         tri.rename(archive / tri.name)
+        # The new briefs need their own re-plan: this one never saw them.
+        replan = self.run / f"gate-replan-r{g}.md"
+        if replan.exists():
+            replan.rename(archive / replan.name)
         plan = Plan(step=f"triage (rework brief missing) — gate {g}")
         plan.spawns.append(self.gate_prompt(g, review))
         return plan

@@ -957,7 +957,7 @@ def triage_verdict(path: Path) -> str:
         if not value or "|" in field:
             return ""
         found.add(value.group(1).upper())
-        found.update(w for w in re.findall(r"\w+", field.upper())
+        found.update(w for w in re.findall(r"[A-Z]+(?:_[A-Z]+)*", field.upper())
                      if w in TRIAGE_VERDICTS)
     return found.pop() if len(found) == 1 else ""
 
@@ -970,12 +970,11 @@ def replan_owed(r: Run) -> tuple[int, str]:
     `replan`: the user answered its scope question. `ask`: that question is open.
     `line`: the report does not end in its routing line. "": nothing is owed.
     Commits prove nothing here, since a coordinator-fix moves HEAD too; an
-    implementer or verifier report of a round, newer than the gate, does.
+    implementer report newer than the gate does.
     """
     k, started = newest_gate(r)
     coded = any(p.stat().st_mtime_ns > started
-                for kind in ("implementer", "verifier")
-                for p in r.run.glob(f"{kind}-*r[0-9]*.md"))
+                for p in r.run.glob("implementer-*.md"))
     decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
     if k and not decided:
         return k, "" if coded else "triage"

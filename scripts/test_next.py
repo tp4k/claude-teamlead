@@ -2033,6 +2033,31 @@ def case_a_retry_restores_the_triage_of_an_unfinished_redo(tmp: Path) -> None:
           r.detail())
 
 
+def case_no_gate_retry_over_unverified_rework(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 3)
+    w.report(1, 4, [w.commit("round 4")])
+    r = w.step("--retry-gate")
+    check("a gate is not retried over rework nobody verified",
+          r.code == 1 and "has not passed verification" in r.out, r.detail())
+    w.verifier(1, 4, "FAIL")
+    w.mutation(1, 4)
+    r = w.step("--retry-gate")
+    check("nor over rework that failed verification",
+          r.code == 1 and "has not passed verification" in r.out, r.detail())
+    w.verifier(1, 4)
+    r = w.step("--retry-gate")
+    check("once verified it is", "Codex gate 4" in r.out, r.detail())
+    w.codex_review(4)
+    w.step()
+    w.gate_triage(4, "NEEDS_REWORK")
+    w.rework_brief(1, 5)
+    r = w.step()
+    check("...and that gate's rework is re-planned",
+          r.kinds() == ["teamlead:planner"], r.detail())
+
+
 def case_a_brief_the_planner_added_is_coded_too(tmp: Path) -> None:
     w = World(tmp, streams=2, cap=75)
     all_approved(w)
@@ -2136,6 +2161,8 @@ def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
                 "Verdict: APPROVED or STOP\n", "Verdict: APPROVED |\n",
                 "Verdict: APPROVED | NEEDS_RE\n", "Verdict: APPROVED2\n",
                 "Verdict: APPROVED (or STOP)\n", "Verdict: APPROVED (or stop)\n",
+                "Verdict: APPROVED (or _STOP_)\n",
+                "Verdict: APPROVED (or __NEEDS_REWORK__)\n",
                 "Verdict: APPROVED\nVERDICT: NEEDS_REWORK | STOP\n",
                 "recommended: ship it\nVerdict: APPROVED\nVERDICT: NEEDS_REWORK\n"):
         w.put("triage-gate-r4.md", cut)
@@ -3010,6 +3037,7 @@ CASES = [
     case_a_half_done_sibling_needs_no_replan,
     case_a_decision_that_needs_code_is_replanned,
     case_a_retry_restores_the_triage_of_an_unfinished_redo,
+    case_no_gate_retry_over_unverified_rework,
     case_a_brief_the_planner_added_is_coded_too,
     case_a_dead_gate_triage_reopens_no_docs_fix,
     case_the_replan_line_must_be_the_last,

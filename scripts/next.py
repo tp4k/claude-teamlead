@@ -1298,6 +1298,22 @@ class Router:
                 brief.rename(archive / brief.name)
         return None
 
+    def require_verified_rework(self, g: int) -> None:
+        """A new gate must not review gate G's rework before its verifier passed."""
+        started = as_int(self.gate_record(g).get("started_ns"))
+        for ws, rnd in self.reported_rounds().items():
+            rep = self.r.report(ws, rnd)
+            if rnd == 1 or rep is None or rep.stat().st_mtime_ns <= started:
+                continue
+            ver = self.r.phase_file("verifier", ws, rnd)
+            outcome = verdict(ver) if ver else ""
+            if (outcome != "PASS" and not (
+                    ver and outcome == "FAIL" and self.pre_existing(ver))
+                    or self.mutation(ws, rnd) == "FAIL"):
+                raise Halt(f"Cannot retry gate: {rep.name} has not passed "
+                           "verification yet. Call next.py without --retry-gate; "
+                           "the next gate follows once it has")
+
     def gate_plan(self) -> Plan:
         opts = run_state.options(self.r)
         codex = str(opts.get("codexCodeReview", paths.DEFAULTS["codexCodeReview"]))
@@ -1311,6 +1327,7 @@ class Router:
             g = max(int(n) for n in gates)
             pkg = self.run / "codex-gate-package"
             log = pkg / "codex-gate-attempts.log"
+            self.require_verified_rework(g)
             blocked = self.archive_gate_briefs(g)
             if blocked is not None:
                 return blocked

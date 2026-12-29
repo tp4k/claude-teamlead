@@ -391,6 +391,9 @@ rework. After resolving its execution blocker, run:
 python3 scripts/next.py "$RUN" --retry-gate
 ```
 
+The retry is refused while the last gate's rework has not passed verification,
+or while its re-plan has a question open.
+
 This starts a fresh gate and retains earlier artifacts. Unstarted rework briefs
 from the superseded gate move under the run’s `archive/`; completed rounds stay
 in place. Triage assigns cumulative

@@ -617,15 +617,22 @@ def plan_written_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     return None
 
 
+def implementing(r: Run) -> bool:
+    """Whether implementers have reported, so the plan was settled long ago.
+
+    Such a run may have recorded its answers in an older wording; never send it back.
+    """
+    return any(r.run.glob("implementer-*.md"))
+
+
 def open_design_rows(r: Run, q: str) -> int:
     """How many OPEN design findings no answer names yet.
 
     Cards go out four at a time, so a resume can land between two calls, and a
     CONFIRMED finding's card writes a `design:` line too. Only a line naming the
-    finding's row settles it: `design: OPEN 3, C5 — <choice>`. A run whose
-    implementers have reported settled its plan long ago, in whatever wording.
+    finding's row settles it: `design: OPEN 3, C5 — <choice>`.
     """
-    if any(r.run.glob("implementer-*.md")):
+    if implementing(r):
         return 0
     counts = re.findall(r"OPEN\s+(\d+)", r.text("plan-triage.md"))
     lines = re.findall(r"^design: OPEN +([\w-]+(?: *, *[\w-]+)*) *— *\S",
@@ -648,6 +655,13 @@ def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
     if "## Answers" not in q and "No open questions." not in q:
         owed.append("one card per CONFIRMED design choice, then one per question "
                     "in questions.md")
+    # The batches of four can split here too, with only the first one answered.
+    asked, answered, answers = q.partition("## Answers")
+    left = (set(re.findall(r"^(\d+)\.\s", asked, re.M))
+            - set(re.findall(r"^(\d+)\.\s", answers, re.M)))
+    if answered and left and not implementing(r):
+        owed.append("one card per question of questions.md still unanswered "
+                    f"({', '.join(sorted(left, key=int))})")
     if rows := open_design_rows(r, q):
         owed.append("one card per OPEN row of plan-triage.md still unanswered "
                     f"({rows}), each choice appended to questions.md's ## Answers as "

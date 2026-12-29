@@ -302,6 +302,13 @@ def case_open_design_rows_are_asked(tmp: Path) -> None:
                                             "design: OPEN 1 — keep one queue\n"
                                             "design: OPEN 1 — keep one queue\n"}),
         "6", "still unanswered (1)", 1)
+    expect("…and so does one that never reached the numbered questions", mkrun(
+        tmp / "i", files | {"questions.md": "# Open questions\n\n1. Round up?\n"
+                                            "2. Keep it?\n\n## Answers\n"
+                                            "design: OPEN 1, C2 — keep one queue\n"
+                                            "1. recommendation accepted\n"}),
+        "6", "four cards at most, the rest on the next turn) — one card per question "
+             "of questions.md still unanswered (2)", 1)
     expect("a CONFIRMED finding's answer settles no OPEN row", mkrun(
         tmp / "f", files | {"questions.md": "No open questions.\n\n## Answers\n"
                                             "design: open the queue lazily\n"

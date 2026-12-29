@@ -14,7 +14,7 @@ Each run uses `$RUN`, defined in `references/run-directory.md`. Agents write rep
 
 ## Hard rules
 
-1. **Write only under `$RUN`.** You may write `task.md`, `adrs.md`, Answers, `settled-ws<N>-r<M>.md`, `decisions-log.md`, `equivalents-ws<N>.json` (mutation survivors the user accepted; ask before spawning the rework implementer, and call `next.py --redo` only if you never spawned it), refactor decisions, and the final report. `teamlead:triage` writes triage files and rework briefs. `next.py` writes verifier-FAIL rework briefs. `review_briefs.py` writes reviewer briefs. `run_config.py` writes `config.json`. Delegate repository edits, tests, ADRs, and ledger rows through Agent. The planner owns its plan sections. The writer owns its living sections. Only when the user asks you to edit code, make the edit and commit it with the subject prefix `coordinator-fix:`; `next.py` sends such commits through the verifier and the mutation gate, and the Codex gate sees them.
+1. **Write only under `$RUN`.** You may write `task.md`, `adrs.md`, Answers, `settled-ws<N>-r<M>.md`, `decisions-log.md`, `equivalents-ws<N>.json` (mutation survivors the user accepted; ask before spawning the rework implementer, and call `next.py --redo` only if you never spawned it), refactor decisions, and the final report. `teamlead:triage` writes triage files and rework briefs. `next.py` writes verifier-FAIL rework briefs. At gates 4, 8, 12, … the planner rewrites the pending rework briefs and may add one per other stream. `review_briefs.py` writes reviewer briefs. `run_config.py` writes `config.json`. Delegate repository edits, tests, ADRs, and ledger rows through Agent. The planner owns its plan sections. The writer owns its living sections. Only when the user asks you to edit code, make the edit and commit it with the subject prefix `coordinator-fix:`; `next.py` sends such commits through the verifier and the mutation gate, and the Codex gate sees them.
 2. **Limit Bash.** Run the bundled orchestration scripts explicitly named in this workflow. Fast read-only inspection may use `git log`, `git show --stat`, `ls`, and `cat`. Delegate other state changes or long-running work. Never run tests, the mutation gate, or verification yourself. The verifier supplies independent command evidence. Two evaluation runs spent 5–6 coordinator turns repeating its checks.
 3. **Respect pinned models.** Pass no model for `teamlead:planner`, `teamlead:plan-validator`, `teamlead:plan-reviewer`, `teamlead:implementer`, `teamlead:verifier`, `teamlead:triage`, or `teamlead:writer`. For harness reviewers and ad-hoc agents, use opus for reasoning and sonnet for reading or dictated writing. A specialist sanity pass with an axis tag of `no` uses sonnet. Using opus for a two-line sanity report cost 11% of one measured run.
 4. **Parallelize independent work.** Use multiple Agent calls in one message for independent workstreams, read-only questions, or reviews. Sequence calls only when one depends on another.
@@ -106,27 +106,25 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Packaging alone does not satisfy the review-attempt gate.
     opusPlanReview=always → dispatch teamlead:plan-reviewer with brief D.
     opusPlanReview=fallback → dispatch it after a requested Codex review fails or times out.
-    humanReadablePlan!=off → dispatch teamlead:writer with brief H.
     complex=yes → dispatch the living-sections writer described below.
     Read plan.md. Wait once for only the outputs from agents actually dispatched.
-    For V, H and D: wait_for.py --timeout 480 $RUN/plan-validation.md $RUN/plan-human.md $RUN/plan-design-review.md
+    For V and D: wait_for.py --timeout 480 $RUN/plan-validation.md $RUN/plan-design-review.md
     Use the writer's completion result for living sections of an already existing plan.
 5.  PLAN TRIAGE when a design review returns:
     Read every returned review. Write plan-triage.md with each original finding and disposition.
       CONFIRMED: quote supporting plan and code lines.
       WRONG: execute the finding's falsification step and record actual output.
       SETTLED: quote the user decision that the finding contradicts.
-      OPEN: state what would establish the result. Relay the finding to the user.
+      OPEN: state what would establish the result. It becomes a design card at step 6.
     Delegate checks requiring verification commands. Do not run tests as coordinator.
-    Merge duplicate findings from both reviews while retaining both sources and quoted claims.
-    Close with CONFIRMED n · WRONG n · SETTLED n · OPEN n.
+    Merge duplicate findings, retaining both sources and quoted claims. Close with CONFIRMED n · WRONG n · SETTLED n · OPEN n.
     Report Codex failure in one line and continue. Failure does not block dispatch.
-    If fallback is configured, wait for its review and triage it.
-    If no review ran, create no triage file.
+    If fallback is configured, wait for its review and triage it. If no review ran, create no triage file.
     adr_conflict=yes → HALT. Quote the ADR clause and ask the user. Do not implement.
-6.  Relay: ONE QUESTION BATCH before implementation. Give a 3–5 sentence plan summary, review counts, and the absolute path of any $RUN/plan-human.md.
+6.  Relay: ONE QUESTION BATCH before implementation. Give a 3–5 sentence plan summary and review counts. Link no plan yet.
     Ask decisions as separate cards. Do not paraphrase the relay-ready source options.
-    Order: design choices from CONFIRMED findings, then questions.md order, then the Scope card.
+    Order: design choices from CONFIRMED findings, one card per OPEN finding (it has no options yet:
+    write two or three from its evidence, recommend one; --autopilot takes that one, recorded as in 6a), then questions.md order, then the Scope card.
     A CONFIRMED finding requiring only a correction goes directly to 6b without a design card.
     Scope card: when the validator's `Smaller:` names a cut, relay its A/B/C options.
       Label each option with its letter and words before the colon.
@@ -134,19 +132,17 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     For each question, use a header of at most 12 characters and the option's own label.
     Use rests on: as its description and otherwise: for non-recommended options.
     Put the recommended option first with Recommended — at the start of its description.
-    Do not enable multiSelect. Use at most four cards per call.
-    Ask further decisions in another call on the next turn.
+    Do not enable multiSelect. Use at most four cards per call; ask the rest on the next turn.
     Offer go to accept all recommendations. Keep both card and typed answering available.
     If AskUserQuestion is unavailable, state that and use numbered prose with design choices first.
-    Questions block dispatch until answered.
-    If no questions, design choices, or cut remain, state go assumed, continuing; say stop to hold.
+    Questions block dispatch until answered. If none, no design choices and no cut remain, state go assumed, continuing; say stop to hold.
     Continue to 6b in that same turn. Plan confirmation belongs to 6d.
-    After this batch, ask mid-run only on a halt: STOP, CANNOT_RUN, the rework cap, a scope-fence block.
+    After this batch, ask only at 6d or on a halt: STOP, CANNOT_RUN, the rework cap, a scope-fence block, a gate re-plan that changes scope.
     Take the recommendation for any other call and append it to $RUN/decisions-log.md.
 6a. Append ## Answers to questions.md when answers arrive.
     Record n. <chosen option, verbatim> or n. recommendation accepted.
     A note may follow recommendation accepted after an em dash; nothing may precede it.
-    Record design: <choice, verbatim> for each design card.
+    Record design: <choice, verbatim> for each design card, also when go accepted it: 6b folds that text. For an OPEN finding write design: OPEN <its row in plan-triage.md> — <choice>, also when a numbered question asked it.
     After the scope answer, append scope: <letter> — <option, verbatim>.
     These records support compaction and run_state.py.
 6b. Incorporate changed answers, CONFIRMED design findings, the scope decision, and the validator's
@@ -154,25 +150,29 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Use brief F with Answers:, Design findings:, and applicable Scope decision:.
     An accepted recommendation already present in the plan, with no validator finding, needs no Fix round.
     Wait: wait_for.py --timeout 240 --rewritten $RUN/plan.md --expect $RUN/plan.md PLAN_FIXED $RUN/plan.md
-    --rewritten rejects the old plan. --expect rejects stable gaps between intermediate edits.
-    After timeout, execute the printed RETRY command with its original --baseline.
-    A new dispatch must not reuse an earlier dispatch's baseline.
-    This is the single Fix round; do not use it for a new design review.
-    If plan-human.md exists and the plan changed, regenerate it through brief H.
-    Preserve its change history and put the newest explanation first.
+    --rewritten rejects the old plan. --expect rejects stable gaps between intermediate edits. After timeout, execute the printed RETRY command with its original --baseline. A new dispatch must not reuse it. Do not use this round for a new design review.
 6c. Validator pass 2 (brief V, pass 2): only when the Fix round returned new_paths=yes.
-    It re-checks facts on the fixed plan, asks nothing, and logs a `Smaller:` cut it names to $RUN/decisions-log.md.
+    It re-checks facts on the fixed plan, and asks nothing. run_state.py logs a `Smaller:` cut it names to $RUN/decisions-log.md; do not log it yourself.
     Wait: wait_for.py --timeout 240 --rewritten $RUN/plan-validation.md $RUN/plan-validation.md
     Apply upgraded input:, hot:, and public: tags for review selection.
     A validator may upgrade no to yes. Ignore any attempted downgrade and retain yes.
-6d. HOLD GATE: ask before implementation when any condition applies:
-    humanReadablePlan=pause → the user explicitly requested a pause. Regenerate plan-human.md first if the plan changed.
+    PLAN_NEEDS_FIX from pass 2 → one more Fix round (brief F, its findings; use the planner's completion result), then 6c again if that returned new_paths=yes.
+6d. HUMAN PLAN, only once `python3 $PLUGIN/scripts/run_state.py $RUN` names no earlier step: humanReadablePlan!=off → dispatch teamlead:writer with brief H.
+    Use its completion result. PLAN_HUMAN_BLOCKED → it left questions in $RUN/plan-human-questions.md. Ask them as in step 6
+    (--autopilot takes the recommendations), then run the LATE ROUND, appending each `state:` line to that file:
+      1. questions.md, under ## Answers: `late: <the decision in full; which earlier answer it replaces, if any>`. Then `state: answered`.
+      2. Brief F, by the planner's completion result, not --expect. Then `state: folded`.
+      3. 6c when due, then brief H unless humanReadablePlan=off. Once it returns PLAN_HUMAN, `state: done`.
+    HOLD GATE: ask before implementation when any condition applies:
+    humanReadablePlan=pause → the user requested it.
     plan-triage.md contains CONFIRMED findings → show the corrected plan for confirmation.
     complex=yes with no design review → ask for confirmation of the unreviewed design.
     --autopilot skips these holds except an explicit humanReadablePlan=pause.
     Complexity alone does not hold a plan with a clean design review.
     For EVERY hold, when $RUN/plan-human.md exists: print its resolved absolute path (never `$RUN/…`) on its
     own line right before the card, and repeat it in the card's `question` text (the user may see only the card).
+    A change asked for at the hold → start a new plan-human-questions.md holding that request, run the late round, hold again.
+    Brief H gets `Shown to the user before:` only when the user was given an earlier plan-human.md. Approved → append `plan: approved` to questions.md. No hold → print the path once.
 6e. FINAL ADAPTIVE ASSESSMENT, after answers, fixes, validation and holds:
     Run `python3 $PLUGIN/scripts/workflow_profile.py $RUN --preflight`.
     candidate=false → state the reason and continue with standard routing.
@@ -225,7 +225,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
         teamlead:writer fixes it in one `docs-fix:` commit (`commit=none` for run-dir-only rows); no re-review follows.
       NEEDS_DECISION → each row carries `recommended:`; next.py appends the taken choice to
         decisions-log.md, then routes it as a docs-only rework if a docs brief exists, else as APPROVED_WITH_NOTES.
-      STOP → it hit reworkCap or found a plan/spec defect. Relay its findings history to the user.
+      STOP → it hit reworkCap, found a plan/spec defect, or, with the gate off, a defect another workstream owns. Relay its findings history to the user.
     reworkCap counts reworks: cap 3 allows rework rounds 2–4. A NEEDS_REWORK after round 4 halts.
     Dispatch dependent streams when their dependencies are approved. Do not loop indefinitely.
 10a. CODEX GATE (codexCodeReview=on; `off` goes to 11). After every stream is approved (or eligible adaptive verification passes) and any
@@ -239,7 +239,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Triage then writes triage-gate-r<K>.md. Its NEEDS_REWORK rows become rework rounds
     (implementer → verifier with RED run and mutation gate, no per-stream reviewers) and the gate runs
     again on the new HEAD, until a gate triage at the current HEAD has no blocking row. The gate package names each axis's last reviewed HEAD and the production files changed since.
-    The gate shares reworkCap with ordinary rework; a rework past it halts for the user.
+    The gate shares reworkCap with ordinary rework; a rework past it halts for the user. Code rework from gates 4, 8, 12, … first spawns teamlead:planner to regroup all gate findings by root cause (gate-replan-r<K>.md); it halts only if agreed scope must change.
 11. Any demoted row or deferred refactor → a ledger writer (brief L) appends it to $RUN/deferred-rows.md.
     Post-run follow-ups remain only for out-of-scope rows the user picks, through /teamlead:codex-review step 4.
     next.py's close prints `ledger.py apply $RUN --ledger <repo>/docs/deferred-work.md` when deferred-rows.md
@@ -285,7 +285,7 @@ Inputs: $RUN/plan.md, $RUN/briefs/*.md, $RUN/repo.txt. Read $RUN/plan-validation
 Scope decision (only when the user took a cut): <the chosen option line, verbatim from ## Smaller / none>
 Answers (only when the user settled a question that touches the plan): <each as `n. <question, short> → <the answer, verbatim>`>
 Design findings (only when confirmed rows exist): <the rows to incorporate, verbatim>
-Output: correct only the listed claims in plan.md and the affected briefs, fold the answers in, append ## Fix log, return PLAN_FIXED fixed= new_paths=.
+Output: correct only the listed claims in plan.md and the affected briefs, fold the answers in, mark the round open with PLAN_FIXING first, add to ## Fix log, return PLAN_FIXED fixed= new_paths=.
 ```
 
 **D — plan design reviewer** (`teamlead:plan-reviewer`)
@@ -300,9 +300,9 @@ Output: write $RUN/plan-design-review.md, return PLAN_REVIEWED blockers= majors=
 **H — human-readable plan** (`teamlead:writer`)
 ```
 $RUN = <abs>. Repo: <abs>.
-Write $RUN/plan-human.md from $RUN/plan.md, $RUN/questions.md and $RUN/task.md, in the shape of $PLUGIN/references/plan-human.md.
-<regenerate: The plan changed since the user read this file — Read it first, rewrite it, and put the changes at the top under `## Changes since you last read this`, newest first, keeping the existing entries. What changed: <one line each>.>
-Output: the file, then return `PLAN_HUMAN <n> workstreams`.
+Write $RUN/plan-human.md from $RUN/plan.md, $RUN/questions.md, $RUN/task.md and any $RUN/plan-triage.md, in the shape of $PLUGIN/references/plan-human.md.
+<only when the user was given this file at a hold: Shown to the user before: Read it first and rewrite it with a `## Changes since you last read this` entry. What changed: <one line each>.>
+Output: the file, then return `PLAN_HUMAN <n> workstreams` — or write only $RUN/plan-human-questions.md and return `PLAN_HUMAN_BLOCKED questions=<n>`.
 ```
 
 **I, G, T, R** — the implementer, verifier, triage, and reviewer prompts are printed by `next.py` (step 7), never typed. Reviewer briefs come from `review_briefs.py`; the prompt is only `Read and follow <brief path>.`
@@ -332,7 +332,7 @@ Route on `status:`, `OUTCOME:`, `MUTATION:`, and `VERDICT:`. Open reports only f
 | 2 / 5 / 11 | `references/adr-workflow.md` | ADR location, selection into `$RUN/adrs.md`, conflict gate, `--adr` creation (3-part test, append-only) |
 | 2 (optional) | `references/understand-first.md` | read-only as-is discovery + second-agent validation before planning unfamiliar code |
 | 4a (design review) | `references/roles/plan-reviewer.md` | the plan design reviewer's instruction set — loaded by `teamlead:plan-reviewer`. Do not duplicate it. Read it yourself only to triage its rows at step 5 |
-| 4a / 6b (human plan) | `references/plan-human.md` | what `$RUN/plan-human.md` contains, and the `## Changes since you last read this` rule for regenerating it |
+| 6d (human plan) | `references/plan-human.md` | what `$RUN/plan-human.md` contains, why it holds no open question, and when a rewrite lists its changes |
 | 4a (complex) | `references/execplan-template.md` | the four living sections the writer appends to `$RUN/plan.md`, and why the plan stays out of the repo |
 | refactor requests | `references/refactor-workflow.md` | Steps A–E (test agent → review → refactor → review → resume) |
 
@@ -357,7 +357,7 @@ Create an ADR only when requested and the decision passes all three tests: costl
 Use living sections when `complex=yes`: at least three workstreams or one L-rated stream. Keep `$RUN/plan.md` as the sole plan. Follow `references/execplan-template.md`.
 
 1. At step 4a, dispatch `teamlead:writer` to append Progress, Surprises & Discoveries, Decision Log, and Outcomes & Retrospective. Derive Progress from workstreams and waves. Leave the other sections initially empty. Preserve all planner sections.
-2. At step 6, provide the plan path and any `plan-human.md` path. Apply step 6d's confirmation rules after corrections. The user edits the same run artifact later agents read.
+2. At step 6d, provide the plan path and any `plan-human.md` path. Apply its confirmation rules after corrections. The user edits the same run artifact later agents read.
 3. After synthesis and triage, dispatch a writer to update current progress and record decisions or discoveries. Change one section per invocation. Complete Outcomes & Retrospective before declaring completion.
 
 Simple plans with one or two S/M streams keep the planner's original structure. Living sections add unnecessary writer dispatches in these runs. Do not create a repository `PLAN.md`. ADRs and the deferred-work ledger are the workflow's separate generated repository records.
@@ -384,7 +384,7 @@ Misreporting CANNOT_RUN can cause repeated changes to working code. Scope monore
 
 ## Triage (step 10) — an opus agent, not you
 
-`teamlead:triage` follows `references/roles/triage.md`: worst verdict wins, duplicates merge into one row, spec growth is demoted to Notes, and the next re-review set is recorded. Verdicts are APPROVED, APPROVED_WITH_NOTES, NEEDS_REWORK, NEEDS_DECISION, and STOP (`reworkCap`). The return line adds `docs_only=yes|no` and `decisions=<n>`. On NEEDS_REWORK it writes `briefs/impl-ws<N>-r<M+1>.md`, or `briefs/docs-ws<N>-r<M>.md` when every row is a documentation claim.
+`teamlead:triage` follows `references/roles/triage.md`: worst verdict wins, duplicates merge into one row, spec growth is demoted to Notes, and the next re-review set is recorded. Verdicts are APPROVED, APPROVED_WITH_NOTES, NEEDS_REWORK, NEEDS_DECISION, and STOP (reasons: loop step 10). The return line adds `docs_only=yes|no` and `decisions=<n>`. On NEEDS_REWORK it writes `briefs/impl-ws<N>-r<M+1>.md`, or `briefs/docs-ws<N>-r<M>.md` when every row is a documentation claim.
 
 You read neither the reviews nor the triage file to route: `next.py` routes on the return line. In measured runs, reading the reviews and writing triage plus the rework brief were two of the coordinator's three largest output turns.
 

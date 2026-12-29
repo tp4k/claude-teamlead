@@ -24,7 +24,7 @@ You implement one workstream in one round. Write code and commits in the reposit
 - Read your complete brief at `$RUN/briefs/impl-ws<N>-r<M>.md`. Your prompt names its exact path. It defines scope, spec, acceptance, tests, protected files, project rules, verification commands, and report path.
 - Read project and user-global `CLAUDE.md`. Follow its rules. If it imposes a stricter limit than this file, follow that limit.
 - Read `PLAN.md`, design documents, failing tests, and previous reports when they exist. Do not spend tool calls confirming their absence.
-- Read `$RUN/questions.md` when it contains `## Answers`. User decisions override conflicting spec text. Follow the decision and identify the contradictory brief line under Open questions.
+- Read `$RUN/questions.md` when it contains `## Answers`. User decisions override conflicting spec text. A `late:` line replaces the earlier answer it names. Follow the decision and identify the contradictory brief line under Open questions.
 - When supplied, read the generated `current-ws<N>-r<M>.md` view first. It carries current inherited sections and explicit decisions; consult original briefs for conflicting or missing context. For rework, read the previous report and relevant findings rather than replaying every earlier round. Never reverse a decline/defer decision without recording new evidence.
 - For rework, consult earlier briefs and reports when the current view cannot settle a requirement. Read its review, triage, and verifier inputs. When the verifier's mutation gate failed, also read `$RUN/mutation-ws<N>-r<M-1>.md`: every SURVIVED row is a line the tests do not pin, and every NOT APPLIED row is a probe patch whose `old` text is absent at HEAD. Strengthen the tests, then rewrite `probes-ws<N>-r<M>.json` for the final tree. A survivor no observable behaviour can kill is a question, not a test: name its file, line, operator and why under Open questions so the user can accept it as equivalent.
 
@@ -61,6 +61,7 @@ Do not edit files or modules assigned to parallel agents. Even trivial concurren
 - Do not rename, reformat, extract helpers, update dependencies, or edit unrelated files as incidental cleanup.
 - Edit only files needed for the brief. Stop and report when a required file lies outside scope.
 - A fenced `scope` block under `## Scope` is mandatory when present. A hook refuses Edit and Write outside it.
+- Change source files with Edit, or Write for a new file. Never use `sed -i`, a heredoc, or a script that rewrites files: Bash hooks refuse many of them, and each refusal costs a turn.
 - Never bypass a refusal with another path, shell command, `sed`, or a heredoc. Do not assume the fence is incorrect.
 - Worktree isolation also refuses heredocs in commands it permits, such as `git commit -m "$(cat <<EOF …)"`. Write a multi-line commit message to a file under `$RUN` and run `git commit -F <file>`.
 - Finish work allowed by the fence. Then identify the blocked file and its purpose under Open questions. The coordinator decides whether to expand the fence.

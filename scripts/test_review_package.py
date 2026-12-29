@@ -58,7 +58,7 @@ This heading must bound the answers block.
 """
 
 SECOND_ROUND = QUESTIONS + """
-## Answers
+## Answers — round 2 (after wave 1)
 
 2. defer the reparent to a follow-up run
 """
@@ -194,12 +194,19 @@ def case_a_run_with_no_questions_is_unaffected(tmp: Path) -> None:
 
 def case_a_task_naming_questions_md_does_not_copy_it(tmp: Path) -> None:
     _, run, base = scaffold(
-        tmp, QUESTIONS, task="Fix the ledger per questions.md and plan.md."
+        tmp, QUESTIONS,
+        task="Fix the ledger per questions.md, plan.md and gate-replan-r4.md."
     )
+    (run / "gate-replan-r4.md").write_text("# Causes\n")
     out, _ = package(tmp, run, base)
     check(
         "naming questions.md in the task still does not copy the whole file",
         not (out / "questions.md").exists(),
+        f"files={[f.name for f in out.iterdir()]}",
+    )
+    check(
+        "nor does naming the planner's gate re-plan report",
+        not (out / "gate-replan-r4.md").exists(),
         f"files={[f.name for f in out.iterdir()]}",
     )
 
@@ -1224,6 +1231,23 @@ def case_gate_lenses_in_rubric(tmp: Path) -> None:
     )
 
 
+def case_the_review_covers_the_whole_change(tmp: Path) -> None:
+    _, run, base = scaffold(tmp, None)
+    out, _ = package(tmp, run, base)
+    prompt = (out / "PROMPT.md").read_text()
+    check(
+        "the prompt asks for the whole change and every sibling of a defect",
+        all(text in prompt for text in (
+            "A blocker found early is not a reason to stop",
+            "search the change and the code it touches for the same mistake",
+            "List every location that has it in that row's claim",
+            "only locations that deserve the same verdict share a row",
+            "older defects in a part it rewrote",
+            "Do not manufacture findings to meet a quota")),
+        prompt[:500],
+    )
+
+
 def case_requirement_authority_reaches_both_rubrics(tmp: Path) -> None:
     for name, plan in (("structured", STRUCTURED_PLAN), ("plain", "# Plan\nDedup.")):
         folder = tmp / name
@@ -1388,6 +1412,7 @@ def case_cumulative_two_runs(tmp: Path) -> None:
 CASES = [
     case_cumulative_two_runs,
     case_gate_lenses_in_rubric,
+    case_the_review_covers_the_whole_change,
     case_gate_no_pr_body_is_not_cannot_run,
     case_requirement_authority_reaches_both_rubrics,
     case_notes_to_rejudge,

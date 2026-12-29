@@ -34,6 +34,7 @@ from pathlib import Path
 
 import next as next_step
 import run_metrics
+import run_state
 
 SCRIPTS = Path(__file__).resolve().parent
 NEXT = SCRIPTS / "next.py"
@@ -704,6 +705,18 @@ def case_implementer_files_use_the_ws_name(tmp: Path) -> None:
     brief = w2.read("briefs/review-r1-code.md")
     check("settled-ws1-r1.md reaches the reviewer brief and wins over settled-r1.md",
           "SETTLED-WS-NAME" in brief and "SETTLED-LEGACY" not in brief, brief[-600:])
+    w3 = World(tmp / "answers")
+    w3.pin_base()
+    w3.put("questions.md", "No open questions.\n\n## Answers\nFIRST-ROUND\n\n"
+                           "## Notes\nA-NOTE\n\n## Answers (6d hold)\nSECOND-ROUND\n")
+    w3.report(1, 1, [w3.commit("work")])
+    w3.verifier(1, 1)
+    w3.mutation(1, 1)
+    w3.step()
+    brief = w3.read("briefs/review-r1-code.md")
+    check("without a settled file, every round of answers reaches the reviewer",
+          "FIRST-ROUND" in brief and "SECOND-ROUND" in brief
+          and "A-NOTE" not in brief, brief[-600:])
 
 
 def case_implementer_and_reviewer_prompts_have_no_run(tmp: Path) -> None:
@@ -1880,6 +1893,750 @@ def case_gate_rework_shares_cap(tmp: Path) -> None:
           and not (w.run / "briefs" / "impl-ws1-r5.md").exists(), r.detail())
 
 
+def gate_reworks(w: World, first: int, last: int) -> list[Result]:
+    """Gates `first`..`last` each ask for code rework; the step after each triage.
+
+    The rework of every gate but the last is finished too.
+    """
+    out = []
+    for k in range(first, last + 1):
+        w.step()
+        w.codex_review(k)
+        w.step()
+        w.gate_triage(k, "NEEDS_REWORK")
+        w.rework_brief(1, k + 1)
+        out.append(w.step())
+        if k < last:
+            w.gate_round(1, k + 1)
+    return out
+
+
+def case_every_fourth_gate_is_replanned_once(tmp: Path) -> None:
+    w = World(tmp / "loop", cap=75)
+    all_approved(w)
+    steps = gate_reworks(w, 1, 4)
+    check("gates 1-3 go straight to the implementer, gate 4 to the planner",
+          [r.kinds() for r in steps] == [["teamlead:implementer"]] * 3
+          + [["teamlead:planner"]]
+          and "Gate re-plan mode" in steps[3].spawns()[0][1]
+          and "gate-replan-r4.md" in steps[3].out, steps[3].detail())
+    r = w.step("--redo")
+    check("a resume before the re-plan is written asks for it again",
+          r.kinds() == ["teamlead:planner"], r.detail())
+    w.put("gate-replan-r4.md", "# Causes\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("the written re-plan leads to the implementer, in the same round 5",
+          r.kinds() == ["teamlead:implementer"]
+          and "briefs/impl-ws1-r5.md" in r.spawns()[0][1], r.detail())
+    w.gate_round(1, 5)
+    steps = gate_reworks(w, 5, 8)
+    check("gates 5-7 are not re-planned, gate 8 is",
+          [r.kinds() for r in steps] == [["teamlead:implementer"]] * 3
+          + [["teamlead:planner"]], steps[-1].detail())
+
+
+def case_a_replan_asks_only_about_agreed_scope(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.put("gate-replan-r4.md", "# Causes\n\nwhich one?\n")
+    r = w.step()
+    check("a re-plan without its routing line halts",
+          r.code == 1 and "SCOPE_CHANGE" in r.out and not r.kinds(), r.detail())
+    replan = w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
+    r = w.step()
+    check("a scope change halts for the user and dispatches nobody",
+          r.code == 1 and "replan 4:" in r.out and not r.kinds(), r.detail())
+    w.put("questions.md", w.read("questions.md") + "\n## Answers\nreplan 4: drop X\n")
+    r = w.step()
+    check("the answer goes back to the planner, not to the implementer",
+          r.kinds() == ["teamlead:planner"]
+          and "including `replan 4:`" in r.spawns()[0][1]
+          and f"the question in {w.run}/gate-replan-r4.md" in r.spawns()[0][1],
+          r.detail())
+    replan.write_text("Drop Y too?\n\nSCOPE_CHANGE: yes\n")
+    r = w.step()
+    check("a second question is not taken as answered by the first answer",
+          r.code == 1 and "replan 4:" in r.out and not r.kinds(), r.detail())
+    w.put("questions.md", w.read("questions.md") + "replan 4: drop Y too\n")
+    w.put("report-history/gate-r3-redo-1/triage-gate-r3.md", "```decision-records\n"
+          '[{"id": "keep-x", "revision": 1, "action": "fix", "reason": "agreed", '
+          '"evidence": "spec"}]\n```\n')
+    r = w.step()
+    check("...the second answer goes back to the planner, with every live decision",
+          r.kinds() == ["teamlead:planner"]
+          and f"Current decisions: {w.run}/current-decisions.md" in r.out
+          and "keep-x r1: fix" in w.read("current-decisions.md"), r.detail())
+    replan.write_text("Dropped both.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("the settled re-plan continues to the implementer, who gets both answers",
+          r.kinds() == ["teamlead:implementer"]
+          and "- replan 4: drop X\n- replan 4: drop Y too\n"
+          in w.read("briefs/current-ws1-r5.md"), r.detail())
+
+
+def case_a_stray_commit_skips_no_replan(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.commit("coordinator-fix: a typo")
+    r = w.step("--redo")
+    check("a commit after the triage does not count as the rework",
+          r.kinds() == ["teamlead:planner"], r.detail())
+    w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
+    w.commit("coordinator-fix: another typo")
+    r = w.step()
+    check("nor does it answer the scope question",
+          r.code == 1 and "replan 4:" in r.out and not r.kinds(), r.detail())
+    events = json.loads(w.read("metrics.json") or "{}").get("events", [])
+    check("a rework nobody was sent to code is not counted as one",
+          not any(e["id"] == "ws1-r5" for e in events), str(events)[-400:])
+
+
+def case_a_half_done_sibling_needs_no_replan(tmp: Path) -> None:
+    w = World(tmp, streams=2, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    names = w.step("--redo").spawns()[0][1]
+    check("the planner is told the pending brief and the one it may add",
+          f"rewrite: {w.run}/briefs/impl-ws1-r5.md." in names
+          and f"WS-2: {w.run}/briefs/impl-ws2-r2.md" in names, names)
+    w.rework_brief(2, 2)
+    w.report(2, 2, [w.commit("round 2 of WS-2")])
+    r = w.step("--redo")
+    check("once one stream coded its rework, the other is not sent back to planning",
+          r.kinds() == ["teamlead:implementer"], r.detail())
+
+
+def case_a_decision_that_needs_code_is_replanned(tmp: Path) -> None:
+    for name, brief, kinds in (
+            ("a code brief", "impl-ws1-r5.md", ["teamlead:planner"]),
+            ("a docs brief", "docs-ws1-r4.md", ["teamlead:writer"]),
+            ("no brief", "", [])):
+        w = World(tmp / name.replace(" ", "-"), cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 3)
+        w.gate_round(1, 4)
+        w.step()
+        w.codex_review(4)
+        w.step()
+        w.gate_triage(4, "NEEDS_DECISION")
+        if brief:
+            w.put(f"briefs/{brief}", "# the recommended choice\n")
+        r = w.step()
+        gap = run_state.replan_gap(run_state.Run(w.run))
+        check(f"gate 4 NEEDS_DECISION with {name} → {kinds or 'close'}",
+              r.kinds() == kinds and bool(gap) == (kinds == ["teamlead:planner"]),
+              f"{gap} {r.detail()}")
+
+
+def case_a_retry_restores_the_triage_of_an_unfinished_redo(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK", "## Notes for the user\n\n- keep me\n")
+    w.step()
+    r = w.step("--retry-gate")
+    check("retrying past an unfinished redo keeps the triage it had moved away",
+          "Codex gate 2" in r.out and "keep me" in w.read("triage-gate-r1.md"),
+          r.detail())
+
+
+def case_no_gate_retry_over_unverified_rework(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 3)
+    w.report(1, 4, [w.commit("round 4")])
+    r = w.step("--retry-gate")
+    check("a gate is not retried over rework nobody verified",
+          r.code == 1 and "has not passed verification" in r.out, r.detail())
+    w.verifier(1, 4, "FAIL")
+    w.mutation(1, 4)
+    r = w.step("--retry-gate")
+    check("nor over rework that failed verification",
+          r.code == 1 and "has not passed verification" in r.out, r.detail())
+    w.verifier(1, 4)
+    w.put("mutation-r4.md", "cut off\n")
+    r = w.step("--retry-gate")
+    check("nor without a mutation result",
+          r.code == 1 and "has not passed verification" in r.out, r.detail())
+    w.mutation(1, 4)
+    r = w.step("--retry-gate")
+    check("once verified it is", "Codex gate 4" in r.out, r.detail())
+    w.codex_review(4)
+    w.step()
+    w.gate_triage(4, "NEEDS_REWORK")
+    w.rework_brief(1, 5)
+    r = w.step()
+    check("...and that gate's rework is re-planned",
+          r.kinds() == ["teamlead:planner"], r.detail())
+
+
+def case_a_refused_retry_forgets_no_running_implementer(tmp: Path) -> None:
+    w = World(tmp, streams=2, cap=75)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.rework_brief(1, 2)
+    w.rework_brief(2, 2)
+    w.gate_triage(1, "NEEDS_REWORK")
+    r = w.step()
+    both = r.kinds() == ["teamlead:implementer"] * 2
+    w.report(1, 2, [w.commit("round 2 of WS-1")])
+    r = w.step("--retry-gate")
+    check("a retry is refused while a sibling is still coding",
+          both and r.code == 1 and "Cannot retry gate" in r.out, r.detail())
+    r = w.step(timeout=1)
+    check("...and the next call still waits for that sibling",
+          not r.kinds() and "implementer-ws2-r2.md" in r.out, r.detail())
+
+
+def case_an_answer_can_leave_nothing_to_code(tmp: Path) -> None:
+    question, settled = "Drop X?\n\nSCOPE_CHANGE: yes\n", "None.\n\nSCOPE_CHANGE: no\n"
+    for verdict in ("NEEDS_REWORK", "NEEDS_DECISION"):
+        w = World(tmp / verdict, cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 4)
+        w.gate_triage(4, verdict)
+        w.put("gate-replan-r4.md", question)
+        w.put("questions.md", w.read("questions.md")
+              + "\n## Answers\nreplan 4: X is dropped\n")
+        w.step()
+        (w.run / "briefs" / "impl-ws1-r5.md").unlink()
+        r = w.step("--redo")
+        check(f"{verdict}: a planner that died after deleting the brief runs again",
+              r.kinds() == ["teamlead:planner"] and "none left" in r.out, r.detail())
+        r = w.step("--retry-gate")
+        check(f"{verdict}: --retry-gate does not skip that planner",
+              "Codex gate 5" not in r.out, r.detail())
+        w.put("gate-replan-r4.md", "Half a rep")
+        r = w.step("--redo")
+        check(f"{verdict}: nor does a report without its line lead to the next gate",
+              "Codex gate 5" not in r.out and "SCOPE_CHANGE" in r.out, r.detail())
+        w.put("gate-replan-r4.md", settled)
+        r = w.step()
+        check(f"{verdict}: an answer that settles every finding leads to the next gate",
+              not r.kinds() and "Codex gate 5" in r.out, r.detail())
+        w.codex_review(5)
+        r = w.step()
+        check("...whose triage follows as usual and hears of the answer",
+              r.kinds() == ["teamlead:triage"] and "Gate: 5." in r.out
+              and "`replan 4:`" in r.out, r.detail())
+        w.gate_triage(5, "NEEDS_REWORK")
+        w.rework_brief(1, 5)
+        r = w.step()
+        view = w.read("briefs/current-ws1-r5.md")
+        check("...and the next rework of that stream still carries it",
+              r.kinds() == ["teamlead:implementer"]
+              and "- replan 4: X is dropped" in view, r.detail() + view)
+
+        w = World(tmp / f"{verdict}-unanswered", cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 4)
+        w.gate_triage(4, verdict)
+        (w.run / "briefs" / "impl-ws1-r5.md").unlink()
+        w.put("gate-replan-r4.md", settled)
+        r = w.step()
+        check(f"{verdict}: a planner that loses the briefs without an answer skips "
+              "nothing", r.kinds() == ["teamlead:triage"] and "gate 4" in r.out,
+              r.detail())
+        moved = next((w.run / "report-history").glob("gate-r4-redo-*"))
+        (moved / "gate-replan-r4.md").rename(w.run / "gate-replan-r4.md")
+        r = w.step("--redo")
+        check(f"{verdict}: a redo that died before moving the re-plan is resumed",
+              r.kinds() == ["teamlead:triage"] and "gate 4" in r.out
+              and not (w.run / "gate-replan-r4.md").exists(), r.detail())
+        w.gate_triage(4, verdict)
+        w.rework_brief(1, 5)
+        r = w.step()
+        check("...and the brief triage writes again gets its own re-plan",
+              r.kinds() == ["teamlead:planner"], r.detail())
+
+
+def case_an_interrupted_state_write_keeps_the_scope_question(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
+    router = next_step.Router(w.run, argparse.Namespace())
+    whole = Path.write_text
+
+    def dies(path: Path, text: str) -> int:
+        whole(path, text[:len(text) // 2])
+        raise KeyboardInterrupt
+
+    Path.write_text = dies
+    try:
+        router.save_state()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        Path.write_text = whole
+    r = w.step("--redo")
+    check("a state write cut off halfway does not release the rework",
+          not r.kinds() and "replan 4:" in r.out, r.detail())
+
+
+def case_a_workstream_can_hand_all_its_findings_over(tmp: Path) -> None:
+    w = World(tmp, streams=2, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.rework_brief(2, 2)
+    (w.run / "briefs" / "impl-ws1-r5.md").unlink()
+    w.put("gate-replan-r4.md", "All in WS-2 now.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("only the workstream that received the findings is coded",
+          r.kinds() == ["teamlead:implementer"] and "impl-ws2-r2" in r.out, r.detail())
+    w.gate_round(2, 2)
+    r = w.step()
+    check("...and the next gate follows", "Codex gate 5" in r.out, r.detail())
+
+
+def case_a_failed_verification_is_no_gate_rework(tmp: Path) -> None:
+    # Gate 1 without its triage; gate 4 with a decision that needs no code.
+    for gate in (1, 4):
+        w = World(tmp / str(gate), cap=75)
+        all_approved(w)
+        rnd = 1
+        if gate == 4:
+            gate_reworks(w, 1, 3)
+            w.gate_round(1, 4)
+            rnd = 4
+        w.step()
+        if gate == 4:
+            w.codex_review(4)
+            w.step()
+            w.gate_triage(4, "NEEDS_DECISION", "recommended: keep half-up")
+        else:  # an adaptive run has no stream triage, so its verifier decides
+            (w.run / "triage-r1.md").unlink()
+        w.verifier(1, rnd, "FAIL")
+        for _ in range(2):
+            r = w.step("--redo")
+            check(f"gate {gate}: a brief next.py wrote goes to its implementer",
+                  r.kinds() == ["teamlead:implementer"]
+                  and (w.run / "briefs" / f"impl-ws1-r{rnd + 1}.md").exists(),
+                  r.detail())
+        check(f"gate {gate}: and the spawn gate lets that implementer start",
+              run_state.replan_gap(run_state.Run(w.run)) is None, "")
+        w.gate_round(1, rnd + 1)
+        r = w.step()
+        # Standard mode reviews gate 1's fixture as a stream round first.
+        check(f"gate {gate}: once it is verified, its review follows",
+              ("reviewers — WS-1 round 2" if gate == 1 else "Codex gate 5") in r.out,
+              r.detail())
+
+
+def case_stream_rework_outlives_a_missing_gate_triage(tmp: Path) -> None:
+    agents = {"impl": "teamlead:implementer", "docs": "teamlead:writer"}
+    for n, (kind, said) in enumerate(
+            (kind, said) for kind in agents for said in (
+                "NEEDS_REWORK", "NEEDS_REWORK — fix the tests", "NEEDS_DECISION")):
+        agent = agents[kind]
+        w = World(tmp / str(n), cap=75)
+        all_approved(w)
+        w.step()
+        (w.run / "triage-r1.md").unlink()
+        w.verifier(1, 1, "FAIL")
+        w.step("--redo")
+        w.gate_round(1, 2)
+        w.step()
+        w.reviews(1, 2)
+        w.triage(1, 2, said)
+        name = "impl-ws1-r3.md" if kind == "impl" else "docs-ws1-r2.md"
+        w.put(f"briefs/{name}", "# rework\n")
+        for _ in range(2):
+            r = w.step("--redo")
+            check(f"a stream's {said}: its {kind} brief is worked on, not archived",
+                  r.kinds() == [agent] and (w.run / "briefs" / name).exists(),
+                  r.detail())
+        if kind == "impl":
+            check("...and the spawn gate lets its implementer start",
+                  run_state.replan_gap(run_state.Run(w.run)) is None, "")
+
+
+def case_a_gate_brief_after_an_older_stream_decision_is_the_gates(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    w.triage(1, 1, "NEEDS_DECISION", "recommended: keep half-up")
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.rework_brief(1, 2)
+    r = w.step("--redo")
+    check("a dead gate triage's brief is not taken for an older stream decision's",
+          r.kinds() == ["teamlead:triage"]
+          and not (w.run / "briefs" / "impl-ws1-r2.md").exists(), r.detail())
+
+
+def case_a_docs_only_gate_is_not_replanned_for_a_failed_verification(
+        tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 3)
+    w.gate_round(1, 4)
+    w.step()
+    w.codex_review(4)
+    w.step()
+    w.gate_triage(4, "NEEDS_REWORK")
+    w.put("briefs/docs-ws1-r4.md", "# docs\n")
+    w.verifier(1, 4, "FAIL")
+    r = w.step("--redo")
+    check("docs-only gate 4: the failed verification goes to its implementer",
+          r.kinds() == ["teamlead:implementer"]
+          and run_state.replan_gap(run_state.Run(w.run)) is None, r.detail())
+
+
+def case_verifier_rework_does_not_stand_in_for_the_gates(tmp: Path) -> None:
+    for name in ("triaged", "interrupted"):
+        w = World(tmp / name, cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 3)
+        w.gate_round(1, 4)
+        w.step()
+        w.codex_review(4)
+        w.step()
+        w.verifier(1, 4, "FAIL")
+        w.step("--redo")
+        w.gate_round(1, 5)
+        # A finding may quote the words that open next.py's own briefs.
+        w.put("briefs/impl-ws1-r6.md", "# rework — round 6\n\n> Rework after the "
+              "verification gate of round 4. Written by next.py; follow\n")
+        if name == "triaged":
+            w.gate_triage(4, "NEEDS_REWORK")
+        r = w.step("--redo")
+        want = "teamlead:planner" if name == "triaged" else "teamlead:triage"
+        check(f"{name} gate 4 after a coded verifier rework: {want} comes first",
+              r.kinds() == [want], r.detail())
+        check(f"{name}: and the spawn gate still holds the implementer",
+              run_state.replan_gap(run_state.Run(w.run)) is not None, "")
+
+
+def case_a_blank_rework_cause_is_still_dispatched(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    brief = w.run / "briefs" / "impl-ws1-r5.md"
+    brief.write_text(brief.read_text() + "\nrework cause:   \n")
+    w.put("gate-replan-r4.md", "Causes.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    sent = json.loads(w.read("next-state.json")).get("dispatch", {})
+    check("a rework brief with a blank cause is dispatched and remembered",
+          r.kinds() == ["teamlead:implementer"] and "Traceback" not in r.detail()
+          and any("implementer-ws1-r5" in p for p in sent.get("expects", [])),
+          r.detail())
+
+
+def case_a_brief_the_planner_added_is_coded_too(tmp: Path) -> None:
+    w = World(tmp, streams=2, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.step("--redo")
+    w.rework_brief(2, 2)
+    w.put("gate-replan-r4.md", "Causes.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("both the pending and the added brief go to implementers",
+          r.kinds() == ["teamlead:implementer"] * 2, r.detail())
+    w.gate_round(2, 2)
+    r = w.step("--redo")
+    check("one stream done, the other is still coded, without a second re-plan",
+          r.kinds() == ["teamlead:implementer"], r.detail())
+    w.gate_round(1, 5)
+    r = w.step()
+    check("both done, the next gate runs", "Codex gate 5" in r.out, r.detail())
+
+
+def case_a_dead_gate_triage_reopens_no_docs_fix(tmp: Path) -> None:
+    w = World(tmp, cap=1)
+    all_approved(w)
+    w.put("triage-r1.md", "VERDICT: NEEDS_REWORK\n")
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix\n")
+    w.step()
+    fix = w.commit("docs-fix: README row", "README.md")
+    w.put("docs-fix-ws1-r1.md", f"DOCS_FIXED rows=1 commit={fix}\n")
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix of a gate triage that died\n")
+    r = w.step("--redo")
+    check("a dead gate triage's docs brief is archived and only the gate triage "
+          "reruns", r.kinds() == ["teamlead:triage"] and "gate 1" in r.out
+          and not (w.run / "briefs" / "docs-ws1-r1.md").exists(), r.detail())
+
+
+def case_the_replan_line_must_be_the_last(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    for name, text in (
+            ("a quoted line", "SCOPE_CHANGE: no\n\nBut should X go?\n"),
+            ("a hedged line", "SCOPE_CHANGE: no — pending confirmation\n"),
+            ("an inline quotation", "Answer with:\n`SCOPE_CHANGE: no`\n"),
+            ("a fenced line", "Done.\n\n```\nSCOPE_CHANGE: no\n```\n"),
+            ("a line under a rule", "SCOPE_CHANGE: no\n***\n")):
+        w.put("gate-replan-r4.md", text)
+        r = w.step()
+        check(f"{name} does not authorize the rework",
+              r.code == 1 and "SCOPE_CHANGE" in r.out and not r.kinds(), r.detail())
+    w.put("gate-replan-r4.md", "Done.\n\nSCOPE_CHANGE: no\n\n")
+    r = w.step()
+    check("a bare last line does", r.kinds() == ["teamlead:implementer"], r.detail())
+
+
+def case_a_dead_gate_triage_is_rerun(tmp: Path) -> None:
+    """Triage writes its briefs first, so a brief without a verdict is half a triage."""
+    w = World(tmp, streams=2, cap=75)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.rework_brief(1, 2)
+    r = w.step("--redo")
+    prompt = (r.prompts("teamlead:triage") or [""])[0]
+    check("a brief of an unfinished gate triage is not coded; the triage runs again",
+          r.kinds() == ["teamlead:triage"]
+          and "WS-1: briefs/impl-ws1-r2.md" in prompt
+          and "WS-2: briefs/impl-ws2-r2.md" in prompt, r.detail())
+
+
+def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
+    def interrupted(name: str) -> World:
+        w = World(tmp / name, cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 3)
+        w.gate_round(1, 4)
+        w.step()
+        w.codex_review(4)
+        w.step()
+        w.rework_brief(1, 5)
+        return w
+
+    def gap(w: World) -> str:
+        return str(run_state.spawn_gap(run_state.Run(w.run), "implementer"))
+
+    w = interrupted("partial")
+    w.put("triage-gate-r4.md", "# Triage — gate 4\n\n| 1 | HIGH |\n")
+    check("the spawn gate holds an implementer under a triage without a verdict",
+          "triage unfinished" in gap(w), gap(w))
+    r = w.step("--redo")
+    check("a gate triage without a verdict halts before its brief is coded",
+          r.code == 1 and "no valid `VERDICT:` line" in r.out and not r.kinds(),
+          r.detail())
+    for cut in ("VERDICT: NEEDS_RE\n", "status: pending\n", "status: APPROVED\n",
+                "Verdict: APPROVED | APPROVED_WITH_NOTES | NEEDS_REWORK | STOP\n",
+                "Verdict: NEEDS_REWORK\n\nVERDICT: APPROVED\n",
+                "> Verdict: APPROVED\n", "Verdict: **APPROVED** | STOP\n",
+                "Verdict:\nAPPROVED\n", "Verdict: APPROVED / NEEDS_REWORK\n",
+                "Verdict: APPROVED or STOP\n", "Verdict: APPROVED |\n",
+                "Verdict: APPROVED | NEEDS_RE\n", "Verdict: APPROVED2\n",
+                "Verdict: APPROVED (or STOP)\n", "Verdict: APPROVED (or stop)\n",
+                "Verdict: APPROVED (or _STOP_)\n",
+                "Verdict: APPROVED (or __NEEDS_REWORK__)\n",
+                "Verdict: APPROVED\nVERDICT: NEEDS_REWORK | STOP\n",
+                "recommended: ship it\nVerdict: APPROVED\nVERDICT: NEEDS_REWORK\n"):
+        w.put("triage-gate-r4.md", cut)
+        r = w.step("--redo")
+        check(f"{cut.strip()!r} is not a gate verdict",
+              r.code == 1 and not r.kinds() and "triage unfinished" in gap(w)
+              and "replace every `VERDICT:` line" in r.out, r.detail())
+    check("an invalid gate triage logs no decision",
+          "ship it" not in w.read("decisions-log.md"), w.read("decisions-log.md"))
+    path = w.put("triage-gate-r4.md", "VERDICT: NEEDS_REWORK rows=1 "
+                 "rework_brief=/tmp/stop-loop/briefs/impl-ws1-r5.md\n")
+    check("a path in the metadata is no second verdict",
+          run_state.triage_verdict(path) == "NEEDS_REWORK", path.read_text())
+    w = interrupted("moved")
+    reviewed = w.head()
+    w.commit("coordinator: a note")
+    check("the spawn gate holds an implementer when the triage file is missing",
+          "triage unfinished" in gap(w), gap(w))
+    r = w.step("--redo")
+    check("a missing gate triage is rerun although HEAD moved, and told what was "
+          "reviewed", r.kinds() == ["teamlead:triage"]
+          and f"Reviewed HEAD: {reviewed}." in r.out, r.detail())
+    w.rework_brief(1, 5)
+    w.gate_triage(4, "NEEDS_REWORK")
+    r = w.step()
+    check("...and its rework is then re-planned", r.kinds() == ["teamlead:planner"],
+          r.detail())
+
+
+def case_a_rerun_gate_triage_starts_without_old_briefs(tmp: Path) -> None:
+    w = World(tmp / "approved", streams=2, cap=75)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.rework_brief(1, 2)
+    w.step("--redo")
+    check("the brief of a dead gate triage is archived, not left to be coded",
+          not (w.run / "briefs" / "impl-ws1-r2.md").exists()
+          and len(list(w.run.glob("archive/gate-r1-*/impl-ws1-r2.md"))) == 1,
+          str(list(w.run.glob("archive/**/*"))))
+    w.gate_triage(1, "APPROVED")
+    r = w.step()
+    check("...so an approving rerun closes the run", r.kinds() == []
+          and "step: 11" in r.out, r.detail())
+
+    w = World(tmp / "redo", streams=2, cap=75)
+    all_approved(w)
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.gate_triage(1, "NEEDS_REWORK", "```decision-records\n"
+                  '[{"id": "D9", "revision": 1, "action": "decline", '
+                  '"reason": "kept on purpose", "evidence": "a.py:1"}]\n```\n')
+    r = w.step()
+    old = list(w.run.glob("report-history/gate-r1-*/triage-gate-r1.md"))
+    check("a gate triage that wrote no brief is asked again, with its old text",
+          r.kinds() == ["teamlead:triage"] and "no rework brief is left" in r.out
+          and len(old) == 1 and str(old[0]) in r.out, r.detail())
+    check("...and the decisions it recorded stay current",
+          "D9 r1: decline" in w.read("current-decisions.md"),
+          w.read("current-decisions.md"))
+    w.rework_brief(1, 2)
+    r = w.step("--redo")
+    check("when that dies between two briefs, neither is coded and it runs again",
+          r.kinds() == ["teamlead:triage"]
+          and str(old[0]) in r.out and "carry over every demoted row" in r.out
+          and "D9 r1: decline" in w.read("current-decisions.md"), r.detail())
+    w.rework_brief(1, 2)
+    w.rework_brief(2, 2)
+    w.gate_triage(1, "NEEDS_REWORK")
+    r = w.step()
+    check("...and once finished, both streams are coded",
+          r.kinds() == ["teamlead:implementer"] * 2, r.detail())
+
+
+def case_the_cap_counts_no_unfinished_gate_work(tmp: Path) -> None:
+    w = World(tmp / "triage", cap=1)
+    all_approved(w)
+    gate_reworks(w, 1, 1)
+    w.gate_round(1, 2)
+    w.step()
+    w.codex_review(2)
+    w.step()
+    w.rework_brief(1, 3)
+    r = w.step("--redo")
+    check("a dead gate triage at the cap is rerun, not halted on",
+          r.kinds() == ["teamlead:triage"], r.detail())
+    w = World(tmp / "planner", streams=2, cap=4)
+    all_approved(w)
+    for rnd in range(2, 6):
+        w.rework_brief(2, rnd)
+        w.finished_round(2, rnd, "APPROVED")
+    offer = gate_reworks(w, 1, 4)[-1]
+    check("the planner is not offered a stream that is already at the cap",
+          offer.kinds() == ["teamlead:planner"]
+          and "one per other workstream: none." in offer.out, offer.detail())
+
+
+def case_no_gate_retry_past_an_open_scope_question(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    brief = w.run / "briefs" / "impl-ws1-r5.md"
+
+    def refused(state: str) -> None:
+        r = w.step("--retry-gate")
+        check(f"no gate retry {state}",
+              r.code == 1 and "is not coded" in r.out and brief.exists(), r.detail())
+
+    w.put("gate-replan-r4.md", "Which one?\n")
+    refused("while the re-plan has no routing line")
+    w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
+    refused("while the scope question is open")
+    w.put("questions.md", w.read("questions.md") + "\n## Answers\nreplan 4: drop X\n")
+    refused("before the planner has applied the answer")
+    r = w.step()
+    check("the refusals lose nothing: the planner still gets the answer",
+          r.kinds() == ["teamlead:planner"], r.detail())
+
+
+def case_no_gate_retry_under_a_replan(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    r = w.step("--retry-gate")
+    brief = w.run / "briefs" / "impl-ws1-r5.md"
+    check("a gate retry waits for the planner that rewrites the briefs",
+          r.code == 1 and "gate-replan-r4.md is pending" in r.out and brief.exists(),
+          r.detail())
+    replan = w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
+    w.step()
+    w.put("questions.md", w.read("questions.md") + "\n## Answers\nreplan 4: drop X\n")
+    w.step()
+    r = w.step("--retry-gate")
+    check("...also when it replans after an answer",
+          r.code == 1 and "gate-replan-r4.md is pending" in r.out and brief.exists(),
+          r.detail())
+    replan.write_text("Dropped X.\n\nSCOPE_CHANGE: no\n")
+    r = w.step("--retry-gate")
+    check("...and until the corrected brief is coded, which no triage would rewrite",
+          r.code == 1 and "is not coded" in r.out and brief.exists(), r.detail())
+    w.gate_round(1, 5)
+    r = w.step("--retry-gate")
+    check("...then it goes ahead", r.code == 0 and "Codex gate 5" in r.out, r.detail())
+
+
+def case_a_replan_owes_no_second_validation(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    w.put("plan.md", w.read("plan.md")
+          + "\n## Fix log\n- x\n\nPLAN_FIXED fixed=1 new_paths=yes\n")
+    w.put("plan-validation.md", w.read("plan-validation.md"))
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.put("plan.md", w.read("plan.md") + "\n## Gate re-plan 4\n")
+    w.put("gate-replan-r4.md", "Done.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("the planner's edit of plan.md does not reopen the validator's second pass",
+          r.kinds() == ["teamlead:implementer"], r.detail())
+
+
+def case_a_resume_in_the_gate_loop_goes_through_next(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+
+    def resume() -> str:
+        return subprocess.run(
+            [sys.executable, str(SCRIPTS / "run_state.py"), str(w.run)],
+            capture_output=True, text=True, env=w.env, check=False).stdout
+
+    gate_reworks(w, 1, 4)
+    out = resume()
+    check("run_state.py sends a resume before the re-plan to next.py",
+          "run next.py" in out and "implementer (brief I" not in out, out)
+    gap = run_state.spawn_gap(run_state.Run(w.run), "implementer")
+    check("an implementer cannot start before the re-plan",
+          gap is not None and "re-plan" in gap[1]
+          and run_state.spawn_gap(run_state.Run(w.run), "planner") is None, str(gap))
+    w.put("gate-replan-r4.md", "Done.\n\nSCOPE_CHANGE: no\n")
+    gap = run_state.spawn_gap(run_state.Run(w.run), "implementer")
+    check("...and can after it", gap is None, str(gap))
+
+
+def case_no_replan_without_code_rework(tmp: Path) -> None:
+    w = World(tmp / "docs", cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 3)
+    w.gate_round(1, 4)
+    w.step()
+    w.codex_review(4)
+    w.step()
+    w.gate_triage(4, "NEEDS_REWORK")
+    w.put("briefs/docs-ws1-r4.md", "# docs\n")
+    r = w.step()
+    check("a docs-only gate 4 goes to the writer, not the planner",
+          r.kinds() == ["teamlead:writer"], r.detail())
+    w = World(tmp / "cap", cap=3)
+    all_approved(w)
+    r = gate_reworks(w, 1, 4)[-1]
+    check("at reworkCap the run halts without paying for a re-plan",
+          r.code == 1 and "cap" in r.out and not r.kinds(), r.detail())
+
+
 def case_gate_triage_unreadable_or_stop_halts(tmp: Path) -> None:
     w = World(tmp / "stop")
     all_approved(w)
@@ -2552,6 +3309,35 @@ CASES = [
     case_gate_loops_until_clean,
     case_gate_triage_is_stale_after_new_commits,
     case_gate_rework_shares_cap,
+    case_every_fourth_gate_is_replanned_once,
+    case_a_replan_asks_only_about_agreed_scope,
+    case_a_stray_commit_skips_no_replan,
+    case_a_half_done_sibling_needs_no_replan,
+    case_a_decision_that_needs_code_is_replanned,
+    case_a_retry_restores_the_triage_of_an_unfinished_redo,
+    case_no_gate_retry_over_unverified_rework,
+    case_a_refused_retry_forgets_no_running_implementer,
+    case_an_answer_can_leave_nothing_to_code,
+    case_an_interrupted_state_write_keeps_the_scope_question,
+    case_a_workstream_can_hand_all_its_findings_over,
+    case_a_failed_verification_is_no_gate_rework,
+    case_stream_rework_outlives_a_missing_gate_triage,
+    case_a_gate_brief_after_an_older_stream_decision_is_the_gates,
+    case_a_docs_only_gate_is_not_replanned_for_a_failed_verification,
+    case_verifier_rework_does_not_stand_in_for_the_gates,
+    case_a_blank_rework_cause_is_still_dispatched,
+    case_a_brief_the_planner_added_is_coded_too,
+    case_a_dead_gate_triage_reopens_no_docs_fix,
+    case_the_replan_line_must_be_the_last,
+    case_a_dead_gate_triage_is_rerun,
+    case_a_half_written_gate_triage_authorizes_nothing,
+    case_a_rerun_gate_triage_starts_without_old_briefs,
+    case_the_cap_counts_no_unfinished_gate_work,
+    case_no_gate_retry_past_an_open_scope_question,
+    case_no_gate_retry_under_a_replan,
+    case_a_replan_owes_no_second_validation,
+    case_a_resume_in_the_gate_loop_goes_through_next,
+    case_no_replan_without_code_rework,
     case_gate_triage_unreadable_or_stop_halts,
     case_gate_docs_fix_reruns_the_gate,
     case_gate_docs_fix_commit_none_reruns_the_gate,

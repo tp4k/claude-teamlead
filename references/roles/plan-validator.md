@@ -109,7 +109,7 @@ Offer only real choices. If the spec requires the deliverable or a current strea
 
 Scope observations have no severity and do not change the verdict. The user owns reductions in scope, just as the user owns additions.
 
-In pass 2 write the same section, but nobody is asked. The user already chose at the relay. If the fixed plan now has a cut you did not name in pass 1, name it under `Smaller:` with its `Recommend:` line. The coordinator takes the recommendation and logs it to `$RUN/decisions-log.md` for the human to veto in the final report. Otherwise write `Smaller: none` with its checked reason.
+In pass 2 write the same section, but nobody is asked. The user already chose at the relay. If the fixed plan now has a cut you did not name in pass 1, name it under `Smaller:` with its `Recommend:` line. `run_state.py` logs the cut to `$RUN/decisions-log.md`, so the human sees it in the final report. Do not repeat a cut from pass 1. Otherwise write `Smaller: none` with its checked reason.
 
 ## Output — validation mode only
 

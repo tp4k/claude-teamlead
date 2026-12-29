@@ -56,7 +56,10 @@ and the head each Codex gate saw):
     gate. The gate (codexCodeReview) packages the whole diff, waits for
     run_codex_review.py, falls back to the Opus reviewer when Codex failed
     (opusCodeReview), has it triaged, and loops through rework rounds until a
-    gate triage at the current HEAD has no blocking row. Then the ledger
+    gate triage at the current HEAD has no blocking row. Code rework from
+    gates 4, 8, 12, … first goes to the planner, which regroups the findings by
+    root cause (gate-replan-r<k>.md); it halts only on `SCOPE_CHANGE: yes`.
+    Then the ledger
     (`ledger.py apply`, when deferred-rows.md exists) and the final report.
 
 Output, one item per line after `RUN=` and `repo=`:
@@ -221,7 +224,10 @@ class Router:
             return {}
 
     def save_state(self) -> None:
-        self.state_path.write_text(json.dumps(self.state, indent=2) + "\n")
+        # Half a file reads as a run without gates, which would release their rework.
+        temporary = self.state_path.with_name(self.state_path.name + ".tmp")
+        temporary.write_text(json.dumps(self.state, indent=2) + "\n")
+        temporary.replace(self.state_path)
 
     # --- git -----------------------------------------------------------------
 
@@ -313,10 +319,8 @@ class Router:
         if own:
             return (own.read_text(errors="replace") + "\n"
                     + current_brief.decision_text(self.run))
-        m = re.search(r"^##\s+Answers\s*$(.*?)(?=^##\s|\Z)",
-                      self.r.text("questions.md"), re.M | re.S)
-        answers = m.group(1).strip() if m else ""
-        return answers + "\n" + current_brief.decision_text(self.run)
+        answers = run_state.given_answers(self.r.text("questions.md"))
+        return answers.strip() + "\n" + current_brief.decision_text(self.run)
 
     @staticmethod
     def section_commands(brief: Path, text: str, sec: re.Match[str]) -> list[BriefCmd]:
@@ -480,7 +484,7 @@ class Router:
 
     def log_gate_decisions(self) -> None:
         for tri in sorted(self.run.glob("triage-gate-r*.md")):
-            if verdict(tri) in LOGGED:
+            if run_state.triage_verdict(tri) in LOGGED:
                 self.log_decisions(tri)
 
     # --- commits -------------------------------------------------------------
@@ -706,6 +710,7 @@ class Router:
         if tv == "STOP":
             raise Halt(f"{tri.name} says STOP: read it and take it to the user")
         docs = self.run / "briefs" / f"docs-ws{ws}-r{rnd}.md"
+        out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
         if tv in LOGGED:
             self.log_decisions(tri)
         if tv == "NEEDS_DECISION":
@@ -713,12 +718,13 @@ class Router:
         if tv != "NEEDS_REWORK":
             return None
         if docs.exists():
-            out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
             # A report older than its brief answered an earlier version of it.
             if (not out.exists()
                     or out.stat().st_mtime_ns < docs.stat().st_mtime_ns):
                 return Need("writer", ws, rnd)
             self.check_docs_fix(out, docs)
+            return None
+        if out.exists():  # done; a dead gate triage's brief of that name was archived
             return None
         if cap_reached(rnd, r.cap):
             raise Halt(self.cap_msg(rnd))
@@ -791,7 +797,7 @@ class Router:
             return False
         if nxt.exists():
             if (self.r.report(ws, rnd + 1) is not None
-                    or "Written by next.py" not in nxt.read_text(errors="replace")):
+                    or not run_state.router_written(nxt)):
                 return False
         elif not cap_reached(rnd, self.r.cap):
             return False
@@ -868,15 +874,6 @@ class Router:
     def implementer(self, ws: int, rnd: int) -> Spawn:
         out = self.run / f"implementer-ws{ws}-r{rnd}.md"
         view = current_brief.write(self.run, ws, rnd)
-        if rnd > 1 and not any(
-                e["kind"] == "rework" and e["id"] == f"ws{ws}-r{rnd}"
-                for e in run_metrics.read(self.run)["events"]):
-            cause = re.search(r"^rework cause:\s*(.+)$",
-                              self.r.brief(ws, rnd).read_text(), re.M)
-            run_metrics.event(self.run, "rework", f"ws{ws}-r{rnd}",
-                              cause.group(1) if cause else
-                              "review finding; detailed attribution unavailable",
-                              self.r.brief(ws, rnd).name)
         lines = [
             self.head_line(),
             f"Workstream: WS-{ws} ({review_briefs.ws_name(self.r, ws)}). Round: "
@@ -1253,15 +1250,55 @@ class Router:
                        "blocker, then run next.py <run> --retry-gate. This does not "
                        "consume a code-rework round.")
 
+    def refuse_retry(self, why: str) -> Plan:
+        """Halt a retry but keep the dispatch, whose agents may still be working.
+
+        Its rewrite baselines too, or the next call accepts the old report.
+        """
+        sent = as_dict(self.state.get("dispatch"))
+        return Plan(halt=f"Cannot retry gate {why}", code=1,
+                    expects=[Path(str(p)) for p in sent.get("expects", [])],
+                    rewritten={k: as_int(v) for k, v in
+                               as_dict(sent.get("rewritten")).items()})
+
     def archive_gate_briefs(self, g: int) -> Plan | None:
-        """Retire pending briefs from the superseded gate, preserving their text."""
+        """Retire the pending briefs of a gate whose triage is superseded or died."""
         started = as_int(self.gate_record(g).get("started_ns"))
+        sent = as_dict(self.state.get("dispatch"))
+        expects = [str(p) for p in sent.get("expects", [])]
+        rewritten = {k: as_int(v) for k, v in as_dict(sent.get("rewritten")).items()}
+
+        def still_out(output: Path) -> Plan:
+            return self.refuse_retry(f"while {output.name} is pending; "
+                                     "wait for the dispatched writer first")
+
+        # The planner of a re-plan rewrites these briefs, so it must be done first.
+        for output in (Path(p) for p in expects):
+            if output.name.startswith("gate-replan-") and not (
+                    output.exists()
+                    and output.stat().st_mtime_ns > rewritten.get(str(output), 0)):
+                return still_out(output)
+        # Those briefs carry the user's scope answer and the corrected constraints,
+        # which no later triage would write again.
+        if (self.run / f"gate-replan-r{g}.md").exists() and (
+                run_state.replan_owed(self.r)[1] or any(
+                    self.r.brief(ws, rnd + 1).exists()
+                    for ws, rnd in self.reported_rounds().items())):
+            return self.refuse_retry(
+                f"while the rework of its re-plan (gate-replan-r{g}.md) is not "
+                "coded: call next.py without --retry-gate and finish it")
         pending: list[Path] = []
         for brief in (self.run / "briefs").glob("*-ws*-r*.md"):
             match = re.fullmatch(r"(impl|docs)-ws(\d+)-r(\d+)\.md", brief.name)
             if not match or brief.stat().st_mtime_ns < started:
                 continue
             kind, ws, rnd = match.group(1), int(match.group(2)), int(match.group(3))
+            # Verifier and stream-review rework outlives a gate triage that died.
+            if not self.args.retry_gate and (
+                    not run_state.gate_rework(self.r, ws, rnd, started)
+                    if kind == "impl"
+                    else run_state.stream_docs(self.r, ws, rnd, started)):
+                continue
             if kind == "impl":
                 if rnd == 1 or self.r.report(ws, rnd) is not None:
                     continue
@@ -1273,23 +1310,32 @@ class Router:
                         and output.stat().st_mtime_ns >= brief.stat().st_mtime_ns):
                     continue
             # A dispatched writer may still be working even without a report.
-            sent = as_dict(self.state.get("dispatch"))
-            expects = sent.get("expects", [])
             # A dispatch from before the ws<N>- report name used the tag spelling.
             if str(output) in expects or str(legacy) in expects:
-                # Keep the rewrite baselines, or the next call accepts the old report.
-                return Plan(
-                    halt=f"Cannot retry gate while {output.name} is pending; "
-                         "wait for the dispatched writer first", code=1,
-                    expects=[Path(str(path)) for path in expects],
-                    rewritten={k: as_int(v) for k, v in
-                               as_dict(sent.get("rewritten")).items()})
+                return still_out(output)
             pending.append(brief)
         if pending:
             archive = self.run / "archive" / f"gate-r{g}-retry-{time.time_ns()}"
             archive.mkdir(parents=True)
             for brief in pending:
                 brief.rename(archive / brief.name)
+        return None
+
+    def unverified_rework(self, g: int) -> Plan | None:
+        """A new gate must not review gate G's rework before its verifier passed."""
+        started = as_int(self.gate_record(g).get("started_ns"))
+        for ws, rnd in self.reported_rounds().items():
+            rep = self.r.report(ws, rnd)
+            if rnd == 1 or rep is None or rep.stat().st_mtime_ns <= started:
+                continue
+            ver = self.r.phase_file("verifier", ws, rnd)
+            outcome = verdict(ver) if ver else ""
+            if (outcome != "PASS" and not (
+                    ver and outcome == "FAIL" and self.pre_existing(ver))
+                    or self.mutation(ws, rnd) != "PASS"):
+                return self.refuse_retry(
+                    f"while {rep.name} has not passed verification. Call next.py "
+                    "without --retry-gate; the next gate follows once it has")
         return None
 
     def gate_plan(self) -> Plan:
@@ -1305,9 +1351,14 @@ class Router:
             g = max(int(n) for n in gates)
             pkg = self.run / "codex-gate-package"
             log = pkg / "codex-gate-attempts.log"
-            blocked = self.archive_gate_briefs(g)
+            blocked = self.unverified_rework(g) or self.archive_gate_briefs(g)
             if blocked is not None:
                 return blocked
+            # An unfinished redo replaces nothing: its notes are read from here.
+            tri = self.run / f"triage-gate-r{g}.md"
+            redone = self.redone_triages(g)
+            if redone and not tri.exists():
+                redone[-1].rename(tri)
             # Preserve evidence, but old triage and briefs cannot schedule new work.
             return self.gate_start(g + 1, pkg, log, len(terminals(log)), fresh=True)
         latest = max((int(n) for n in self.gates()), default=0)
@@ -1316,12 +1367,14 @@ class Router:
         if k:
             tri = self.run / f"triage-gate-r{k}.md"
             self.require_gate_complete(self.gate_review_path(k))
-            tv = verdict(tri)
-            if not tv:
-                raise Halt(f"{tri.name} has no `VERDICT:` line: decide the verdict "
-                           "yourself and append it, then call again")
+            tv = self.gate_verdict(k)
             if tv == "STOP":
                 raise Halt(f"{tri.name} says STOP: read it and take it to the user")
+            # A planner that died after deleting the last brief still owes its report.
+            replanned = (self.run / f"gate-replan-r{k}.md").exists()
+            plan = self.gate_replan() if replanned else None
+            if plan is not None:
+                return plan
             rec = self.gate_record(k)
             gate_head = str(rec.get("head") or self.head())
             past = self.between(gate_head, self.head())
@@ -1332,11 +1385,95 @@ class Router:
                 plan = self.gate_docs(k, rec)
                 if plan is not None:
                     return plan
+                # The user's scope answer left nothing to code: review again under it.
+                if replanned and run_state.replan_answered(self.r, k):
+                    return self.gate_run(k + 1)
+                if tv == "NEEDS_REWORK" or replanned:
+                    return self.gate_triage_redo(k)
                 if tv == "NEEDS_DECISION":
                     return self.close()
-                if tv == "NEEDS_REWORK":
-                    return self.gate_triage_redo(k)
         return self.gate_run(k + 1)
+
+    def reported_rounds(self) -> dict[int, int]:
+        """Each stream's last coded round: a rework brief nobody coded is not one."""
+        rounds = {ws: self.r.round_of(ws) for ws in self.r.roster}
+        return {ws: rnd - 1 if rnd > 1 and self.r.report(ws, rnd) is None else rnd
+                for ws, rnd in rounds.items()}
+
+    def drop_dead_gate_briefs(self) -> Plan | None:
+        """Archive what a gate triage wrote before it died without a verdict.
+
+        Done before the streams are read, so those briefs neither reach an
+        implementer nor count towards the cap; the gate then reruns its triage.
+        """
+        g, what = run_state.replan_owed(self.r)
+        if what != "triage":
+            return None
+        self.gate_verdict(g)  # halts on a file without its verdict
+        # A redo that died between its two moves left the old re-plan behind.
+        replan, redone = self.run / f"gate-replan-r{g}.md", self.redone_triages(g)
+        if redone and replan.exists():
+            replan.rename(redone[-1].parent / replan.name)
+        return self.archive_gate_briefs(g)
+
+    def gate_verdict(self, k: int) -> str:
+        """The verdict of gate K's triage; "" when there is no triage yet."""
+        tri = self.run / f"triage-gate-r{k}.md"
+        if not tri.exists():
+            return ""
+        tv = run_state.triage_verdict(tri)
+        if not tv:
+            raise Halt(f"{tri.name} has no valid `VERDICT:` line: decide the verdict "
+                       "yourself, replace every `VERDICT:` line in the file with "
+                       "that one (append it if there is none), then call again")
+        return tv
+
+    def gate_replan(self) -> Plan | None:
+        """The planner round owed before gate K's code rework, K = 4, 8, 12, ….
+
+        Its report file is what records the round, so it survives a resume; it
+        writes no new round, so it uses up no rework.
+        """
+        k, what = run_state.replan_owed(self.r)
+        if not what:
+            return None
+        out = self.run / f"gate-replan-r{k}.md"
+        if what == "line":
+            raise Halt(f"{out.name} does not end in a bare `SCOPE_CHANGE: yes` or "
+                       "`SCOPE_CHANGE: no` line: read it, append the line yourself, "
+                       "then call again")
+        if what == "ask":
+            raise Halt(f"{out.name} says the root-cause fix changes the agreed scope: "
+                       "ask the user its question, append `replan "
+                       f"{k}: <the full decision and what it replaces, readable "
+                       "without the question>` as one line under ## Answers in "
+                       "questions.md, then call again")
+        tri = self.run / f"triage-gate-r{k}.md"
+        asked = (f", including `replan {k}:`, which answers the question in {out}: "
+                 "read that report before you replace it" if what == "replan" else "")
+        rounds = self.reported_rounds()
+        names = {ws: self.r.brief(ws, rnd + 1) for ws, rnd in rounds.items()}
+        pending = [str(p) for p in names.values() if p.exists()]
+        spare = [f"WS-{ws}: {p}" for ws, p in names.items()
+                 if not p.exists() and not cap_reached(rounds[ws], self.r.cap)]
+        plan = Plan(step=f"re-plan by root cause — gate {k}")
+        plan.spawns.append(Spawn("teamlead:planner", "\n".join([
+            'Gate re-plan: follow the "## Gate re-plan mode" section of your role '
+            "file, not its main body.",
+            f"$RUN = {self.run}. Repo: {self.repo}. Gate: {k}.",
+            f"Inputs: {self.run}/triage-gate-r*.md (newest: {tri.name}), "
+            f"{self.run}/plan.md, {self.run}/questions.md for every "
+            f"answer{asked}.",
+            f"Current decisions: {current_brief.write_decisions(self.run)}.",
+            f"Pending rework briefs to rewrite: "
+            f"{', '.join(pending) or 'none left'}.",
+            "Briefs you may add, one per other workstream: "
+            f"{'; '.join(spare) or 'none'}.",
+            f"Output: write {out} LAST; return its SCOPE_CHANGE line.",
+        ]), out))
+        if what == "replan":
+            plan.rewritten[str(out)] = out.stat().st_mtime_ns
+        return plan
 
     def gate_docs(self, k: int, rec: dict[str, object]) -> Plan | None:
         """The writer a gate triage asked for; the next gate once it has run."""
@@ -1360,15 +1497,21 @@ class Router:
             return plan
         return self.gate_run(k + 1) if done else None
 
-    def gate_prompt(self, g: int, review: str, redo: bool) -> Spawn:
+    def redone_triages(self, g: int) -> list[Path]:
+        """Gate G's triages that a redo moved away, oldest first."""
+        return sorted(self.run.glob(
+            f"report-history/gate-r{g}-redo-*/triage-gate-r{g}.md"))
+
+    def gate_prompt(self, g: int, review: str) -> Spawn:
         out = self.run / f"triage-gate-r{g}.md"
-        rounds = {ws: self.r.round_of(ws) for ws in self.r.roster}
+        rounds = self.reported_rounds()
         rows = "; ".join(
             f"WS-{ws}: briefs/impl-ws{ws}-r{rnd + 1}.md (docs only: "
             f"briefs/docs-ws{ws}-r{rnd}.md)" for ws, rnd in rounds.items())
         lines = [
             self.head_line(),
-            f"Gate review: {review}. Gate: {g}. Reviewed HEAD: {self.head()}. "
+            f"Gate review: {review}. Gate: {g}. "
+            f"Reviewed HEAD: {self.gate_record(g).get('head') or self.head()}. "
             f"Verification / rework base: {self.base()}. Review base: see PROMPT.md.",
             "This is the independent review of the whole diff after verification "
             "and any required stream reviews. Triage it with your role file.",
@@ -1379,10 +1522,21 @@ class Router:
             f"Output: write {out} and, on NEEDS_REWORK, the briefs above; return "
             "the two-line VERDICT block.",
         ]
-        if redo:
-            lines.insert(3, f"{out.name} already says NEEDS_REWORK but no rework "
-                         "brief exists: write the briefs now (or change the "
-                         "verdict if there is nothing to rework).")
+        answers = run_state.replan_answers(self.r.text("questions.md"))
+        if answers:
+            named = ", ".join(f"`replan {k}:`" for k in sorted({g for g, _ in answers}))
+            lines.insert(-1, f"The user changed the scope during this run: {named} in "
+                         f"{self.run}/questions.md. A brief inherits its constraint "
+                         "sections from older ones, so give each brief a complete "
+                         "replacement of every section an answer alters and no later "
+                         "brief of that workstream has replaced yet.")
+        redone = self.redone_triages(g)
+        if redone:
+            lines.insert(3, f"The earlier triage {redone[-1]} asks for rework, "
+                         "but no rework brief is left: write the briefs now (or "
+                         "change the verdict if there is nothing to rework). Your "
+                         "file replaces it, so carry over every demoted row and "
+                         "Note that still holds.")
         return Spawn("teamlead:triage", "\n".join(lines), out)
 
     def gate_triage_redo(self, g: int) -> Plan:
@@ -1391,12 +1545,18 @@ class Router:
             raise Halt(self.cap_msg(deepest))
         review = str(self.gate_record(g).get("review") or
                      self.run / "codex-gate-package")
-        spawn = self.gate_prompt(g, review, True)
-        plan = Plan(step=f"triage (rework brief missing) — gate {g}")
-        plan.spawns.append(spawn)
+        # Out of the way, so that a redo which dies too is not taken for finished,
+        # and where current_brief still reads the decisions it recorded.
+        archive = self.run / "report-history" / f"gate-r{g}-redo-{time.time_ns()}"
+        archive.mkdir(parents=True)
         tri = self.run / f"triage-gate-r{g}.md"
-        plan.spawns[0].expect = tri
-        plan.rewritten[str(tri)] = tri.stat().st_mtime_ns
+        tri.rename(archive / tri.name)
+        # The new briefs need their own re-plan: this one never saw them.
+        replan = self.run / f"gate-replan-r{g}.md"
+        if replan.exists():
+            replan.rename(archive / replan.name)
+        plan = Plan(step=f"triage (rework brief missing) — gate {g}")
+        plan.spawns.append(self.gate_prompt(g, review))
         return plan
 
     def gate_run(self, g: int) -> Plan:
@@ -1422,7 +1582,7 @@ class Router:
             return self.gate_start(g, pkg, log, seen, fresh=False)
         self.require_gate_complete(review)
         plan = Plan(step=f"triage — gate {g}")
-        spawn = self.gate_prompt(g, review, False)
+        spawn = self.gate_prompt(g, review)
         plan.spawns.append(spawn)
         if Path(review).name.startswith("opus-review-"):
             plan.cmds.append(("run", f"{self.script('fallback_review_tree.py')} "
@@ -1512,9 +1672,14 @@ class Router:
         latest = max((int(n) for n in self.gates()), default=0)
         if latest and not self.args.retry_gate and self.gate_review_path(latest):
             self.require_gate_complete(self.gate_review_path(latest))
+        blocked = self.drop_dead_gate_briefs()
+        if blocked is not None:
+            return blocked
         plan = self.stream_plan()
         if plan is None:
             plan = self.fix_plan() or self.gate_plan()
+        elif any(s.kind == "teamlead:implementer" for s in plan.spawns):
+            plan = self.gate_replan() or plan
         return plan
 
 
@@ -1589,7 +1754,23 @@ def wait_pending(router: Router, args: argparse.Namespace) -> int | None:
     return None
 
 
+def record_rework(router: Router, plan: Plan) -> None:
+    """One metric event per rework round, once its implementer is really sent."""
+    seen = {e["id"] for e in run_metrics.read(router.run)["events"]
+            if e["kind"] == "rework"}
+    for spawn in plan.spawns:
+        m = re.fullmatch(r"implementer-(ws(\d+)-r(\d+))\.md", spawn.expect.name)
+        if not m or m.group(3) == "1" or m.group(1) in seen:
+            continue
+        brief = router.r.brief(int(m.group(2)), int(m.group(3)))
+        cause = re.search(r"^rework cause:[ \t]*(\S.*)$", brief.read_text(), re.M)
+        run_metrics.event(router.run, "rework", m.group(1), cause.group(1) if cause
+                          else "review finding; detailed attribution unavailable",
+                          brief.name)
+
+
 def remember(router: Router, plan: Plan) -> None:
+    record_rework(router, plan)
     router.state.update(plan.state)
     expects = [str(s.expect) for s in plan.spawns] + [str(p) for p in plan.expects]
     dispatch: dict[str, object] = {}

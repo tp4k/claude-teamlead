@@ -183,11 +183,20 @@ SCOPE_CUT = VALID.replace("Smaller: none", "Smaller: fold WS-2 into WS-1")
 
 
 def case_validator_while_human_plan_is_written(tmp: Path) -> None:
-    """The validator runs at 4a, beside the human-plan writer, so the writer's
-    absence no longer refuses it."""
+    """The human plan is the last planning step: its absence holds back the
+    implementer, never the validator."""
     run = mkrun(tmp, UNVALIDATED | {"config.json": config(humanReadablePlan="pause")})
-    expect_silent("validator allowed while plan-human.md is being written",
+    expect_silent("validator allowed while plan-human.md is missing",
                   spawn("teamlead:plan-validator", run))
+    ready = REVIEWED | {"config.json": config(humanReadablePlan="pause")}
+    expect_deny("implementer refused while plan-human.md is missing",
+                spawn("teamlead:implementer", mkrun(tmp / "b", ready)), "plan-human.md")
+    written = ready | {"plan-human.md": "# The plan\n"}
+    expect_deny("implementer refused until the user approves a paused plan",
+                spawn("teamlead:implementer", mkrun(tmp / "c", written)), "approval")
+    expect_silent("implementer allowed once plan-human.md is written", spawn(
+        "teamlead:implementer", mkrun(tmp / "d", written | {
+            "config.json": config(humanReadablePlan="generate")})))
 
 
 def case_validator_owes_the_relay(tmp: Path) -> None:

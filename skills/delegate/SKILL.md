@@ -117,15 +117,14 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
       SETTLED: quote the user decision that the finding contradicts.
       OPEN: state what would establish the result. It becomes a design card at step 6.
     Delegate checks requiring verification commands. Do not run tests as coordinator.
-    Merge duplicate findings from both reviews while retaining both sources and quoted claims.
-    Close with CONFIRMED n · WRONG n · SETTLED n · OPEN n.
+    Merge duplicate findings, retaining both sources and quoted claims. Close with CONFIRMED n · WRONG n · SETTLED n · OPEN n.
     Report Codex failure in one line and continue. Failure does not block dispatch.
-    If fallback is configured, wait for its review and triage it.
-    If no review ran, create no triage file.
+    If fallback is configured, wait for its review and triage it. If no review ran, create no triage file.
     adr_conflict=yes → HALT. Quote the ADR clause and ask the user. Do not implement.
 6.  Relay: ONE QUESTION BATCH before implementation. Give a 3–5 sentence plan summary and review counts. Link no plan yet.
     Ask decisions as separate cards. Do not paraphrase the relay-ready source options.
-    Order: design choices from CONFIRMED findings, one card per OPEN finding, then questions.md order, then the Scope card.
+    Order: design choices from CONFIRMED findings, one card per OPEN finding (it has no options yet:
+    write two or three from its evidence, recommend one), then questions.md order, then the Scope card.
     A CONFIRMED finding requiring only a correction goes directly to 6b without a design card.
     Scope card: when the validator's `Smaller:` names a cut, relay its A/B/C options.
       Label each option with its letter and words before the colon.
@@ -136,8 +135,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Do not enable multiSelect. Use at most four cards per call; ask the rest on the next turn.
     Offer go to accept all recommendations. Keep both card and typed answering available.
     If AskUserQuestion is unavailable, state that and use numbered prose with design choices first.
-    Questions block dispatch until answered.
-    If no questions, design choices, or cut remain, state go assumed, continuing; say stop to hold.
+    Questions block dispatch until answered. If none, no design choices and no cut remain, state go assumed, continuing; say stop to hold.
     Continue to 6b in that same turn. Plan confirmation belongs to 6d.
     After this batch, ask only at 6d or on a halt: STOP, CANNOT_RUN, the rework cap, a scope-fence block.
     Take the recommendation for any other call and append it to $RUN/decisions-log.md.
@@ -162,8 +160,9 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Apply upgraded input:, hot:, and public: tags for review selection.
     A validator may upgrade no to yes. Ignore any attempted downgrade and retain yes.
 6d. HUMAN PLAN, once the plan is settled: humanReadablePlan!=off → dispatch teamlead:writer with brief H.
-    Use its completion result. PLAN_HUMAN_BLOCKED → no file yet: append its questions to questions.md, numbered on,
-    ask them as in step 6 (--autopilot takes the recommendations), record 6a, fold them through 6b/6c, dispatch H again.
+    Use its completion result. PLAN_HUMAN_BLOCKED → it left questions in $RUN/plan-human-questions.md: ask them as in
+    step 6 (--autopilot takes the recommendations), append ## Answers there, fold them (brief F, then 6c), dispatch H again.
+    For this Fix round use the planner's completion result, not --expect: plan.md may still end in an earlier PLAN_FIXED.
     HOLD GATE: ask before implementation when any condition applies:
     humanReadablePlan=pause → the user requested it.
     plan-triage.md contains CONFIRMED findings → show the corrected plan for confirmation.
@@ -172,7 +171,8 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Complexity alone does not hold a plan with a clean design review.
     For EVERY hold, when $RUN/plan-human.md exists: print its resolved absolute path (never `$RUN/…`) on its
     own line right before the card, and repeat it in the card's `question` text (the user may see only the card).
-    A change asked for at the hold goes through 6b/6c, then brief H with its `Shown to the user before:` line. No hold → print the path once.
+    A change asked for at the hold: write it under ## Answers in a new plan-human-questions.md, fold it the same way, then
+    brief H with its `Shown to the user before:` line, and hold again. Approved → append `plan: approved` to questions.md. No hold → print the path once.
 6e. FINAL ADAPTIVE ASSESSMENT, after answers, fixes, validation and holds:
     Run `python3 $PLUGIN/scripts/workflow_profile.py $RUN --preflight`.
     candidate=false → state the reason and continue with standard routing.
@@ -281,7 +281,7 @@ Follow the role's mode: validation writes only plan-validation.md and returns PL
 ```
 Fix mode: follow the "## Fix mode" section of your role file, not its main body.
 $RUN = <abs>. Repo: <abs>.
-Inputs: $RUN/plan.md, $RUN/briefs/*.md, $RUN/repo.txt. Read $RUN/plan-validation.md for validator findings, $RUN/questions.md for answers, and $RUN/plan-triage.md for design findings, when applicable.
+Inputs: $RUN/plan.md, $RUN/briefs/*.md, $RUN/repo.txt. Read $RUN/plan-validation.md for validator findings, $RUN/questions.md and any $RUN/plan-human-questions.md for answers, and $RUN/plan-triage.md for design findings, when applicable.
 Scope decision (only when the user took a cut): <the chosen option line, verbatim from ## Smaller / none>
 Answers (only when the user settled a question that touches the plan): <each as `n. <question, short> → <the answer, verbatim>`>
 Design findings (only when confirmed rows exist): <the rows to incorporate, verbatim>
@@ -300,9 +300,9 @@ Output: write $RUN/plan-design-review.md, return PLAN_REVIEWED blockers= majors=
 **H — human-readable plan** (`teamlead:writer`)
 ```
 $RUN = <abs>. Repo: <abs>.
-Write $RUN/plan-human.md from $RUN/plan.md, $RUN/questions.md, $RUN/task.md and any $RUN/plan-triage.md, in the shape of $PLUGIN/references/plan-human.md.
+Write $RUN/plan-human.md from $RUN/plan.md, $RUN/questions.md, $RUN/task.md and any $RUN/plan-triage.md and $RUN/plan-human-questions.md, in the shape of $PLUGIN/references/plan-human.md.
 <only when the user was given this file at a hold: Shown to the user before: Read it first and rewrite it with a `## Changes since you last read this` entry. What changed: <one line each>.>
-Output: the file, then return `PLAN_HUMAN <n> workstreams` — or no file and `PLAN_HUMAN_BLOCKED questions=<n>` with the questions.
+Output: the file, then return `PLAN_HUMAN <n> workstreams` — or write only $RUN/plan-human-questions.md and return `PLAN_HUMAN_BLOCKED questions=<n>`.
 ```
 
 **I, G, T, R** — the implementer, verifier, triage, and reviewer prompts are printed by `next.py` (step 7), never typed. Reviewer briefs come from `review_briefs.py`; the prompt is only `Read and follow <brief path>.`

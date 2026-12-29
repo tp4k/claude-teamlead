@@ -20,7 +20,7 @@ Each role has a separate context, tools, and report. This lets the coordinator t
 /teamlead:delegate Add rate limiting to the public API, 100 req/min per key
 ```
 
-Answer the options card and the one batch of planner questions. Type `go` to accept all recommendations. The run then proceeds to reviewed commits, subject to its hold conditions, and asks again only when it halts. It does not merge or push.
+Answer the options card and the one batch of planner questions. Type `go` to accept all recommendations. The run then proceeds to reviewed commits, subject to its hold conditions. It asks again only when it halts, or when writing the human-readable plan turns up a decision nobody has made. It does not merge or push.
 
 Want the fresh worktree too?
 

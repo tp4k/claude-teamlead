@@ -493,8 +493,8 @@ def design_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
 def autopilot(r: Run) -> bool:
     """`--autopilot`: skip the stops that wait on the user (SKILL.md 6, 6d).
 
-    An explicit humanReadablePlan=pause is the one hold it keeps; nothing this
-    script models is that hold, so every user stop here is skippable.
+    An explicit humanReadablePlan=pause is the one hold it keeps, so
+    human_plan_gap asks for that approval without consulting this.
     """
     return paths.read_json(r.run / "config.json").get("autopilot") is True
 
@@ -709,6 +709,55 @@ def pass_two_owed(r: Run) -> bool:
     return last_fix_added_paths(r)
 
 
+LATE_QUESTIONS = "plan-human-questions.md"
+
+
+def newer(r: Run, name: str, than: str) -> bool:
+    """Whether `name` exists and was written after `than`, or `than` is absent."""
+    a, b = r.run / name, r.run / than
+    if not a.exists():
+        return False
+    return not b.exists() or a.stat().st_mtime_ns > b.stat().st_mtime_ns
+
+
+def late_decisions_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
+    """Step 6d decisions that are not in the plan yet: asked late, or answered late.
+
+    They have their own file because questions.md is already answered by then,
+    and `## Fix log` already present: neither could show a new round is owed.
+    """
+    if not newer(r, LATE_QUESTIONS, "plan.md"):
+        return None
+    if "## Answers" not in r.text(LATE_QUESTIONS):
+        auto = autopilot(r)
+        how = "take the recommendations" if auto else "ask them as cards, as in step 6"
+        return ("6d", "the plan still has undecided questions", f"{how}, then "
+                f"append ## Answers to $RUN/{LATE_QUESTIONS}", not auto)
+    return ("6b", "late decisions not in the plan", "spawn a fresh opus planner in Fix "
+            f"mode (brief F) folding the ## Answers of $RUN/{LATE_QUESTIONS}. Use its "
+            "completion result: plan.md may still end in an earlier PLAN_FIXED", False)
+
+
+def human_plan_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
+    """Step 6d: the human-readable plan, then the approval `pause` promised."""
+    human = options(r).get("humanReadablePlan")
+    if human not in ("generate", "pause"):
+        return None
+    if (not (r.run / "plan-human.md").exists()
+            or newer(r, LATE_QUESTIONS, "plan-human.md")):
+        return ("6d", "human-readable plan missing or outdated",
+                f"humanReadablePlan={human}: the plan is settled, so spawn "
+                "teamlead:writer for $RUN/plan-human.md (brief H), or wait for it if "
+                "it is already running. If it returns PLAN_HUMAN_BLOCKED, settle its "
+                "questions first (step 6d)", False)
+    approved = re.search(r"^plan: approved", r.text("questions.md"), re.M)
+    if human == "pause" and not approved:
+        return ("6d", "plan approval outstanding", "humanReadablePlan=pause: show the "
+                "user $RUN/plan-human.md and ask for approval (step 6d). Once they "
+                "approve, append `plan: approved` to $RUN/questions.md", True)
+    return None
+
+
 def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
     """The pre-dispatch half of the loop: steps 3 to 6d.
 
@@ -772,19 +821,15 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
                 f"{' and '.join(parts)}, then wait with --rewritten $RUN/plan.md "
                 "--expect $RUN/plan.md PLAN_FIXED — the validator grades the plan "
                 "after this round, not before it", False)
+    gap = late_decisions_gap(r)
+    if gap:
+        return gap
     if pass_two_owed(r):
         return ("6c", "plan changed after validation", "spawn the PLAN VALIDATOR "
                 "(brief V, pass 2): the Fix round added paths, so check them. It "
                 "asks nothing; a `Smaller:` cut it names is logged to "
                 "$RUN/decisions-log.md", False)
-    human = options(r).get("humanReadablePlan")
-    if human in ("generate", "pause") and not (r.run / "plan-human.md").exists():
-        return ("6d", "human-readable plan missing", f"humanReadablePlan={human}: "
-                "the plan is settled, so spawn teamlead:writer for "
-                "$RUN/plan-human.md (brief H), or wait for it if it is already "
-                "running. If it returns PLAN_HUMAN_BLOCKED, settle its questions "
-                "first (step 6d)", False)
-    return None
+    return human_plan_gap(r)
 
 
 # The roles whose spawn marks a step boundary, and so can be checked against

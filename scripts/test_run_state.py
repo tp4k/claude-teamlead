@@ -184,9 +184,44 @@ def case_human_plan_comes_last(tmp: Path) -> None:
            mkrun(tmp / "d", files | {"plan-validation.md": VALID}),
            "6d", "already running", 0)
     done = files | {"plan-validation.md": VALID, "plan-human.md": "# The plan\n"}
-    r = state(mkrun(tmp / "e", done))
-    check("plan-human.md written → planning is over", "step: 6d" not in r.stdout,
-          r.stdout)
+    expect("pause: written but not approved → still the user's turn",
+           mkrun(tmp / "e", done), "6d", "approval outstanding", 1)
+    r = state(mkrun(tmp / "f", done | {
+        "questions.md": "No open questions.\n\n## Answers\nplan: approved\n"}))
+    check("pause: approved → planning is over", "step: 6d" not in r.stdout, r.stdout)
+    r = state(mkrun(tmp / "g", done | {"config.json": config(
+        humanReadablePlan="generate")}))
+    check("generate: written → planning is over", "step: 6d" not in r.stdout, r.stdout)
+
+
+def case_late_decisions(tmp: Path) -> None:
+    """A question found at 6d comes after answers and a Fix log already exist, so
+    neither may hide that it is unanswered, or answered and not in the plan."""
+    late = "plan-human-questions.md"
+    batch = "1. Keep old rows?\n   a) yes\n   b) no\n   recommended: a\n"
+    files: dict[str, str | None] = {
+        "config.json": config(humanReadablePlan="pause"), "task.md": TASK,
+        "plan.md": PLAN + "\n## Fix log\nx → y\nPLAN_FIXED fixed=1 new_paths=no\n",
+        "questions.md": ANSWERED, "plan-validation.md": VALID, late: batch}
+    run = mkrun(tmp / "a", files)
+    rewrite_after(run / late, run / "plan.md")
+    expect("unanswered → ask", run, "6d", "undecided questions", 1)
+    (run / late).write_text(batch + "\n## Answers\n1. recommendation accepted\n")
+    rewrite_after(run / late, run / "plan.md")
+    expect("answered → a second Fix round despite the Fix log", run, "6b", late, 0)
+    rewrite_after(run / "plan.md", run / late)
+    expect("folded → the writer again", run, "6d", "writer", 0)
+    (run / "plan-human.md").write_text("# The plan\n")
+    rewrite_after(run / "plan-human.md", run / late)
+    expect("written → approval", run, "6d", "approval outstanding", 1)
+    rewrite_after(run / late, run / "plan.md")
+    expect("a change asked for at the hold → Fix round", run, "6b", late, 0)
+    rewrite_after(run / "plan.md", run / late)
+    expect("…then the old human plan is outdated", run, "6d", "outdated", 0)
+    auto = json.loads(config()) | {"autopilot": True}
+    run = mkrun(tmp / "b", files | {"config.json": json.dumps(auto)})
+    rewrite_after(run / late, run / "plan.md")
+    expect("autopilot settles them itself", run, "6d", "take the recommendations", 0)
 
 
 def case_open_design_rows_are_asked(tmp: Path) -> None:
@@ -1209,6 +1244,7 @@ CASES = [
     case_answered_without_validation,
     case_human_plan_comes_last,
     case_open_design_rows_are_asked,
+    case_late_decisions,
     case_design_fold_before_validation,
     case_autopilot_skips_user_stops_on_resume,
     case_needs_fix_without_fix_log,

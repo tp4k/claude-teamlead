@@ -191,9 +191,12 @@ def case_validator_while_human_plan_is_written(tmp: Path) -> None:
     ready = REVIEWED | {"config.json": config(humanReadablePlan="pause")}
     expect_deny("implementer refused while plan-human.md is missing",
                 spawn("teamlead:implementer", mkrun(tmp / "b", ready)), "plan-human.md")
+    written = ready | {"plan-human.md": "# The plan\n"}
+    expect_deny("implementer refused until the user approves a paused plan",
+                spawn("teamlead:implementer", mkrun(tmp / "c", written)), "approval")
     expect_silent("implementer allowed once plan-human.md is written", spawn(
-        "teamlead:implementer",
-        mkrun(tmp / "c", ready | {"plan-human.md": "# The plan\n"})))
+        "teamlead:implementer", mkrun(tmp / "d", written | {
+            "config.json": config(humanReadablePlan="generate")})))
 
 
 def case_validator_owes_the_relay(tmp: Path) -> None:

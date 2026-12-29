@@ -21,7 +21,7 @@ Add `--codex-plan-review=always` and `--with-human-readable-plan=generate` only 
 The cycle can present four routine decisions, subject to run settings:
 
 1. **Delegate step 3a:** choose plan review, human plan, security review, and performance review. The card shows current resolved defaults.
-2. **Delegate step 6:** answer the one batch of unresolved questions, design choices, and any scope card. `go` accepts all recommendations. After this batch the run asks again only when it halts.
+2. **Delegate step 6:** answer the one batch of unresolved questions, design choices, and any scope card. `go` accepts all recommendations. After this batch the run asks again only when it halts, or when the human-plan writer finds a decision nobody has made.
 3. **Delegate step 6d:** inspect the final plan when the hold conditions require it. These include confirmed design corrections and a requested pause. `$RUN/plan-human.md`, when generated, is written just before this point and holds no open question.
 4. **Codex-review step 4:** choose which verified out-of-scope findings to follow up. It appears only when you run that skill.
 

@@ -194,12 +194,19 @@ def case_a_run_with_no_questions_is_unaffected(tmp: Path) -> None:
 
 def case_a_task_naming_questions_md_does_not_copy_it(tmp: Path) -> None:
     _, run, base = scaffold(
-        tmp, QUESTIONS, task="Fix the ledger per questions.md and plan.md."
+        tmp, QUESTIONS,
+        task="Fix the ledger per questions.md, plan.md and gate-replan-r4.md."
     )
+    (run / "gate-replan-r4.md").write_text("# Causes\n")
     out, _ = package(tmp, run, base)
     check(
         "naming questions.md in the task still does not copy the whole file",
         not (out / "questions.md").exists(),
+        f"files={[f.name for f in out.iterdir()]}",
+    )
+    check(
+        "nor does naming the planner's gate re-plan report",
+        not (out / "gate-replan-r4.md").exists(),
         f"files={[f.name for f in out.iterdir()]}",
     )
 

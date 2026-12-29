@@ -57,7 +57,7 @@ COMMIT_LIST_CAP = 20
 # opinion; its `## Answers` are the user's and ship separately as answers.md.
 SELF_REPORT_RE = re.compile(
     r"^(?:plan|plan-validation|final-report|questions)\.md$"
-    r"|^(?:implementer|verifier|triage)-"
+    r"|^(?:implementer|verifier|triage|gate-replan)-"
     r"|^review-r\d"
 )
 # The triage file's two lists the Codex final gate re-judges, and the file the
@@ -808,8 +808,9 @@ def build_prompt(ctx: dict) -> str:
             "answer settles something the task left open or states differently, "
             "grade against the answer. The questions themselves, and the option "
             "the run recommended, are deliberately not in this package — only "
-            "what the user chose. A `late:` line came last and replaces the "
-            "earlier answer it names."
+            "what the user chose. A `late:` line replaces the earlier answer it "
+            "names. A `replan <K>:` line came later still, at gate K, and replaces "
+            "whatever it says it does."
         )
         add("")
         add(

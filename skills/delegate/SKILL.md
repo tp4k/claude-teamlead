@@ -14,7 +14,7 @@ Each run uses `$RUN`, defined in `references/run-directory.md`. Agents write rep
 
 ## Hard rules
 
-1. **Write only under `$RUN`.** You may write `task.md`, `adrs.md`, Answers, `settled-ws<N>-r<M>.md`, `decisions-log.md`, `equivalents-ws<N>.json` (mutation survivors the user accepted; ask before spawning the rework implementer, and call `next.py --redo` only if you never spawned it), refactor decisions, and the final report. `teamlead:triage` writes triage files and rework briefs. `next.py` writes verifier-FAIL rework briefs. `review_briefs.py` writes reviewer briefs. `run_config.py` writes `config.json`. Delegate repository edits, tests, ADRs, and ledger rows through Agent. The planner owns its plan sections. The writer owns its living sections. Only when the user asks you to edit code, make the edit and commit it with the subject prefix `coordinator-fix:`; `next.py` sends such commits through the verifier and the mutation gate, and the Codex gate sees them.
+1. **Write only under `$RUN`.** You may write `task.md`, `adrs.md`, Answers, `settled-ws<N>-r<M>.md`, `decisions-log.md`, `equivalents-ws<N>.json` (mutation survivors the user accepted; ask before spawning the rework implementer, and call `next.py --redo` only if you never spawned it), refactor decisions, and the final report. `teamlead:triage` writes triage files and rework briefs. `next.py` writes verifier-FAIL rework briefs. At gates 4, 8, 12, … the planner rewrites the pending rework briefs and may add one per other stream. `review_briefs.py` writes reviewer briefs. `run_config.py` writes `config.json`. Delegate repository edits, tests, ADRs, and ledger rows through Agent. The planner owns its plan sections. The writer owns its living sections. Only when the user asks you to edit code, make the edit and commit it with the subject prefix `coordinator-fix:`; `next.py` sends such commits through the verifier and the mutation gate, and the Codex gate sees them.
 2. **Limit Bash.** Run the bundled orchestration scripts explicitly named in this workflow. Fast read-only inspection may use `git log`, `git show --stat`, `ls`, and `cat`. Delegate other state changes or long-running work. Never run tests, the mutation gate, or verification yourself. The verifier supplies independent command evidence. Two evaluation runs spent 5–6 coordinator turns repeating its checks.
 3. **Respect pinned models.** Pass no model for `teamlead:planner`, `teamlead:plan-validator`, `teamlead:plan-reviewer`, `teamlead:implementer`, `teamlead:verifier`, `teamlead:triage`, or `teamlead:writer`. For harness reviewers and ad-hoc agents, use opus for reasoning and sonnet for reading or dictated writing. A specialist sanity pass with an axis tag of `no` uses sonnet. Using opus for a two-line sanity report cost 11% of one measured run.
 4. **Parallelize independent work.** Use multiple Agent calls in one message for independent workstreams, read-only questions, or reviews. Sequence calls only when one depends on another.
@@ -137,7 +137,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     If AskUserQuestion is unavailable, state that and use numbered prose with design choices first.
     Questions block dispatch until answered. If none, no design choices and no cut remain, state go assumed, continuing; say stop to hold.
     Continue to 6b in that same turn. Plan confirmation belongs to 6d.
-    After this batch, ask only at 6d or on a halt: STOP, CANNOT_RUN, the rework cap, a scope-fence block.
+    After this batch, ask only at 6d or on a halt: STOP, CANNOT_RUN, the rework cap, a scope-fence block, a gate re-plan that changes scope.
     Take the recommendation for any other call and append it to $RUN/decisions-log.md.
 6a. Append ## Answers to questions.md when answers arrive.
     Record n. <chosen option, verbatim> or n. recommendation accepted.
@@ -239,7 +239,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Triage then writes triage-gate-r<K>.md. Its NEEDS_REWORK rows become rework rounds
     (implementer → verifier with RED run and mutation gate, no per-stream reviewers) and the gate runs
     again on the new HEAD, until a gate triage at the current HEAD has no blocking row. The gate package names each axis's last reviewed HEAD and the production files changed since.
-    The gate shares reworkCap with ordinary rework; a rework past it halts for the user.
+    The gate shares reworkCap with ordinary rework; a rework past it halts for the user. Code rework from gates 4, 8, 12, … first spawns teamlead:planner to regroup all gate findings by root cause (gate-replan-r<K>.md); it halts only if agreed scope must change.
 11. Any demoted row or deferred refactor → a ledger writer (brief L) appends it to $RUN/deferred-rows.md.
     Post-run follow-ups remain only for out-of-scope rows the user picks, through /teamlead:codex-review step 4.
     next.py's close prints `ledger.py apply $RUN --ledger <repo>/docs/deferred-work.md` when deferred-rows.md

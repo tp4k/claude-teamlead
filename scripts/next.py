@@ -1345,13 +1345,17 @@ class Router:
         return {ws: rnd - 1 if rnd > 1 and self.r.report(ws, rnd) is None else rnd
                 for ws, rnd in rounds.items()}
 
-    def gate_triage_unfinished(self) -> Plan | None:
-        """The triage of the newest gate again, if it died after writing a brief."""
+    def drop_dead_gate_briefs(self) -> Plan | None:
+        """Archive what a gate triage wrote before it died without a verdict.
+
+        Done before the streams are read, so those briefs neither reach an
+        implementer nor count towards the cap; the gate then reruns its triage.
+        """
         g, what = run_state.replan_owed(self.r)
         if what != "triage":
             return None
         self.gate_verdict(g)  # halts on a file without its verdict
-        return self.gate_run(g)
+        return self.archive_gate_briefs(g)
 
     def gate_verdict(self, k: int) -> str:
         """The verdict of gate K's triage; "" when there is no triage yet."""
@@ -1387,7 +1391,8 @@ class Router:
         rounds = self.reported_rounds()
         names = {ws: self.r.brief(ws, rnd + 1) for ws, rnd in rounds.items()}
         pending = [str(p) for p in names.values() if p.exists()]
-        spare = [f"WS-{ws}: {p}" for ws, p in names.items() if not p.exists()]
+        spare = [f"WS-{ws}: {p}" for ws, p in names.items()
+                 if not p.exists() and not cap_reached(rounds[ws], self.r.cap)]
         plan = Plan(step=f"re-plan by root cause — gate {k}")
         plan.spawns.append(Spawn("teamlead:planner", "\n".join([
             'Gate re-plan: follow the "## Gate re-plan mode" section of your role '
@@ -1435,7 +1440,8 @@ class Router:
             f"briefs/docs-ws{ws}-r{rnd}.md)" for ws, rnd in rounds.items())
         lines = [
             self.head_line(),
-            f"Gate review: {review}. Gate: {g}. Reviewed HEAD: {self.head()}. "
+            f"Gate review: {review}. Gate: {g}. "
+            f"Reviewed HEAD: {self.gate_record(g).get('head') or self.head()}. "
             f"Verification / rework base: {self.base()}. Review base: see PROMPT.md.",
             "This is the independent review of the whole diff after verification "
             "and any required stream reviews. Triage it with your role file.",
@@ -1489,10 +1495,6 @@ class Router:
         else:
             return self.gate_start(g, pkg, log, seen, fresh=False)
         self.require_gate_complete(review)
-        # No triage of this gate has finished, so a brief of it is half of a dead one.
-        blocked = self.archive_gate_briefs(g)
-        if blocked is not None:
-            return blocked
         plan = Plan(step=f"triage — gate {g}")
         spawn = self.gate_prompt(g, review)
         plan.spawns.append(spawn)
@@ -1584,11 +1586,14 @@ class Router:
         latest = max((int(n) for n in self.gates()), default=0)
         if latest and not self.args.retry_gate and self.gate_review_path(latest):
             self.require_gate_complete(self.gate_review_path(latest))
+        blocked = self.drop_dead_gate_briefs()
+        if blocked is not None:
+            return blocked
         plan = self.stream_plan()
         if plan is None:
             plan = self.fix_plan() or self.gate_plan()
         elif any(s.kind == "teamlead:implementer" for s in plan.spawns):
-            plan = self.gate_triage_unfinished() or self.gate_replan() or plan
+            plan = self.gate_replan() or plan
         return plan
 
 

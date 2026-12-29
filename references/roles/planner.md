@@ -204,7 +204,7 @@ Use `new_paths=yes` when a fix introduces paths, symbols, or components not chec
 
 ## Gate re-plan mode
 
-Four full reviews in a row have not converged, so the next round must fix causes instead of the latest examples. Read every `triage-gate-r*.md`, `plan.md`, the answers and the code the findings name. Check each cause against the code before you rely on it.
+The final gate still asks for code changes after several rounds, so the next round must fix causes instead of the latest examples. Read every finished `triage-gate-r*.md` (a gate that could not run has none), `plan.md`, the answers and the code the findings name. Check each cause against the code before you rely on it.
 
 1. Group the findings of all gates, fixed and pending, by root cause: one missing rule, one piece of logic copied in several places, one wrong assumption in the plan. A finding that shares its cause with no other stays on its own.
 2. For each cause behind more than one finding, decide the smallest change that makes the defect impossible or puts the rule in one place. Do not redesign code no finding touches.

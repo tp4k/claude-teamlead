@@ -938,12 +938,15 @@ def newest_gate(r: Run) -> tuple[int, int]:
 
 TRIAGE_VERDICTS = ("APPROVED", "APPROVED_WITH_NOTES", "NEEDS_REWORK",
                    "NEEDS_DECISION", "STOP")
+# `Verdict: A | B | …` is the unfilled template, so a value before a `|` is none.
+TRIAGE_VERDICT = re.compile(r"^\W*verdict\W*:\W*([A-Z_]+)\b(?!\s*\|)", re.I | re.M)
 
 
 def triage_verdict(path: Path) -> str:
     """A finished triage's verdict; "" for a missing, cut-off or undecided one."""
-    found = verdict(path) if path.exists() else ""
-    return found if found in TRIAGE_VERDICTS else ""
+    text = path.read_text(errors="replace") if path.exists() else ""
+    found = {v.upper() for v in TRIAGE_VERDICT.findall(text)}
+    return found.pop() if len(found) == 1 and found <= set(TRIAGE_VERDICTS) else ""
 
 
 def replan_owed(r: Run) -> tuple[int, str]:
@@ -954,11 +957,12 @@ def replan_owed(r: Run) -> tuple[int, str]:
     `replan`: the user answered its scope question. `ask`: that question is open.
     `line`: the report does not end in its routing line. "": nothing is owed.
     Commits prove nothing here, since a coordinator-fix moves HEAD too; an
-    implementer report newer than the gate does.
+    implementer or verifier report of a round, newer than the gate, does.
     """
     k, started = newest_gate(r)
     coded = any(p.stat().st_mtime_ns > started
-                for p in r.run.glob("implementer-*.md"))
+                for kind in ("implementer", "verifier")
+                for p in r.run.glob(f"{kind}-*r[0-9]*.md"))
     decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
     if k and not decided:
         return k, "" if coded else "triage"

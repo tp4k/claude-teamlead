@@ -2053,19 +2053,23 @@ def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
     check("a gate triage without a verdict halts before its brief is coded",
           r.code == 1 and "no valid `VERDICT:` line" in r.out and not r.kinds(),
           r.detail())
-    for cut in ("VERDICT: NEEDS_RE\n", "status: pending\n"):
+    for cut in ("VERDICT: NEEDS_RE\n", "status: pending\n", "status: APPROVED\n",
+                "Verdict: APPROVED | APPROVED_WITH_NOTES | NEEDS_REWORK | STOP\n",
+                "Verdict: NEEDS_REWORK\n\nVERDICT: APPROVED\n"):
         w.put("triage-gate-r4.md", cut)
         r = w.step("--redo")
         check(f"{cut.strip()!r} is not a gate verdict",
               r.code == 1 and not r.kinds() and "triage unfinished" in gap(w),
               r.detail())
     w = interrupted("moved")
+    reviewed = w.head()
     w.commit("coordinator: a note")
     check("the spawn gate holds an implementer when the triage file is missing",
           "triage unfinished" in gap(w), gap(w))
     r = w.step("--redo")
-    check("a missing gate triage is rerun although HEAD moved",
-          r.kinds() == ["teamlead:triage"], r.detail())
+    check("a missing gate triage is rerun although HEAD moved, and told what was "
+          "reviewed", r.kinds() == ["teamlead:triage"]
+          and f"Reviewed HEAD: {reviewed}." in r.out, r.detail())
     w.rework_brief(1, 5)
     w.gate_triage(4, "NEEDS_REWORK")
     r = w.step()
@@ -2111,6 +2115,29 @@ def case_a_rerun_gate_triage_starts_without_old_briefs(tmp: Path) -> None:
     r = w.step()
     check("...and once finished, both streams are coded",
           r.kinds() == ["teamlead:implementer"] * 2, r.detail())
+
+
+def case_the_cap_counts_no_unfinished_gate_work(tmp: Path) -> None:
+    w = World(tmp / "triage", cap=1)
+    all_approved(w)
+    gate_reworks(w, 1, 1)
+    w.gate_round(1, 2)
+    w.step()
+    w.codex_review(2)
+    w.step()
+    w.rework_brief(1, 3)
+    r = w.step("--redo")
+    check("a dead gate triage at the cap is rerun, not halted on",
+          r.kinds() == ["teamlead:triage"], r.detail())
+    w = World(tmp / "planner", streams=2, cap=4)
+    all_approved(w)
+    for rnd in range(2, 6):
+        w.rework_brief(2, rnd)
+        w.finished_round(2, rnd, "APPROVED")
+    offer = gate_reworks(w, 1, 4)[-1]
+    check("the planner is not offered a stream that is already at the cap",
+          offer.kinds() == ["teamlead:planner"]
+          and "one per other workstream: none." in offer.out, offer.detail())
 
 
 def case_no_gate_retry_past_an_open_scope_question(tmp: Path) -> None:
@@ -2894,6 +2921,7 @@ CASES = [
     case_a_dead_gate_triage_is_rerun,
     case_a_half_written_gate_triage_authorizes_nothing,
     case_a_rerun_gate_triage_starts_without_old_briefs,
+    case_the_cap_counts_no_unfinished_gate_work,
     case_no_gate_retry_past_an_open_scope_question,
     case_no_gate_retry_under_a_replan,
     case_a_replan_owes_no_second_validation,

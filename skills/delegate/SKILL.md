@@ -156,8 +156,8 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Wait: wait_for.py --timeout 240 --rewritten $RUN/plan-validation.md $RUN/plan-validation.md
     Apply upgraded input:, hot:, and public: tags for review selection.
     A validator may upgrade no to yes. Ignore any attempted downgrade and retain yes.
-    PLAN_NEEDS_FIX from pass 2 → one more Fix round (brief F, its findings; use the planner's completion result) before 6d.
-6d. HUMAN PLAN, once the plan is settled: humanReadablePlan!=off → dispatch teamlead:writer with brief H.
+    PLAN_NEEDS_FIX from pass 2 → one more Fix round (brief F, its findings; use the planner's completion result), then 6c again if that returned new_paths=yes.
+6d. HUMAN PLAN, only once `python3 $PLUGIN/scripts/run_state.py $RUN` names no earlier step: humanReadablePlan!=off → dispatch teamlead:writer with brief H.
     Use its completion result. PLAN_HUMAN_BLOCKED → it left questions in $RUN/plan-human-questions.md. Ask them as in step 6
     (--autopilot takes the recommendations), then run the LATE ROUND, appending each `state:` line to that file:
       1. questions.md, under ## Answers: `late: <the decision in full; which earlier answer it replaces, if any>`. Then `state: answered`.

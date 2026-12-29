@@ -205,6 +205,7 @@ def case_late_decisions(tmp: Path) -> None:
         "questions.md": ANSWERED, "plan-validation.md": VALID, late: batch}
     run = mkrun(tmp / "a", files)
     expect("unanswered → ask", run, "6d", "undecided questions", 1)
+    expect("…but only what has no `late:` line yet", run, "6d", "skip any", 1)
     (run / late).write_text(batch + "state: answered\n")
     expect("answered → a second Fix round despite the Fix log", run, "6b",
            "late decisions", 0)
@@ -251,6 +252,10 @@ def case_pass_two_findings_come_before_the_human_plan(tmp: Path) -> None:
     rewrite_after(run / "plan.md", run / "plan-validation.md")
     expect("…and still owed, new paths included, once interrupted", run, "6c",
            "must say new_paths=yes", 0)
+    (run / "plan.md").write_text(fixed)
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("…and its new paths are validated before the writer", run, "6c",
+           "PLAN VALIDATOR", 0)
     # The planner's own spawn logs the cut, with no resume in between.
     run = mkrun(tmp / "spawn", files | {"plan-validation.md": SCOPE_CUT})
     rewrite_after(run / "plan-validation.md", run / "plan.md")
@@ -456,7 +461,7 @@ def case_pass_two_reads_the_last_plan_fixed_line(tmp: Path) -> None:
 def case_pass_two_cut_logging_has_two_guards(tmp: Path) -> None:
     """The pass-2 shortcut must not swallow a cut that still needs the user: one
     the validation named BEFORE the Fix round (older than plan.md), and one the
-    user already answered (the log would restate their decision as the run's)."""
+    user already answered. A new cut is logged even after an earlier answer."""
     fixed = PLAN + "\n## Fix log\nclaim → fix\nPLAN_FIXED fixed=1 new_paths=yes\n"
     old = mkrun(tmp / "old", {"task.md": TASK, "plan.md": fixed,
                               "questions.md": ANSWERED,
@@ -470,10 +475,10 @@ def case_pass_two_cut_logging_has_two_guards(tmp: Path) -> None:
         "questions.md": ANSWERED + "scope: A — ship as planned\n",
         "plan-validation.md": SCOPE_CUT, "briefs/impl-ws1-r1.md": BRIEF})
     rewrite_after(chosen / "plan-validation.md", chosen / "plan.md")
-    expect("an answered cut that pass 2 repeats dispatches", chosen, "7",
+    expect("a cut pass 2 adds after a scope answer dispatches, unasked", chosen, "7",
            "FRESH sonnet implementer", 0)
-    check("…and is not logged as the run's own decision",
-          not (chosen / "decisions-log.md").exists(), "decisions-log.md exists")
+    log = (chosen / "decisions-log.md").read_text()
+    check("…and the new cut is still logged", "fold WS-2 into WS-1" in log, log)
 
 
 def case_validator_findings_fold_into_the_one_round(tmp: Path) -> None:

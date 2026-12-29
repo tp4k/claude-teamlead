@@ -677,7 +677,7 @@ def pass_two_cut(r: Run) -> str:
 
 
 def cut_row(cut: str) -> str:
-    return f"- plan-validation.md (pass 2): scope cut named, not asked — {cut}"
+    return f"- plan-validation.md (pass 2): new scope cut named, not taken — {cut}"
 
 
 def log_cut(r: Run, cut: str) -> None:
@@ -691,13 +691,13 @@ def log_cut(r: Run, cut: str) -> None:
 
 
 def keep_pass_two_cut(r: Run) -> bool:
-    """Log a cut pass 2 named, unless the user already chose. True if it did name one.
+    """Log a cut pass 2 named; True if it named one.
 
+    An earlier `scope:` answer does not cover it: pass 2 names only new cuts.
     Also run before each planner spawn: a later Fix round makes plan.md the newer
     file again, and then only the log can tell this cut from an unasked one.
     """
-    chosen = re.search(r"^scope:", r.text("questions.md"), re.M)
-    cut = "" if chosen else pass_two_cut(r)
+    cut = pass_two_cut(r)
     if cut:
         log_cut(r, cut)
     return bool(cut)
@@ -762,7 +762,8 @@ def late_decisions_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     auto = autopilot(r)
     how = "take the recommendations" if auto else "ask them as cards, as in step 6"
     return ("6d", "the plan still has undecided questions", f"$RUN/{LATE_QUESTIONS}"
-            f": {how}, record each as a `late:` line under ## Answers in "
+            ": skip any that already has its `late:` line; for the rest, "
+            f"{how}, record each as a `late:` line under ## Answers in "
             f"$RUN/questions.md, then append `state: answered` to "
             f"{LATE_QUESTIONS}", not auto)
 

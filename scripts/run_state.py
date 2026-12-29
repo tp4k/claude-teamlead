@@ -847,8 +847,10 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
             parts.append(f"`Scope decision: {chosen[7:].strip()}`")
         if findings:
             parts.append("the validator's findings in plan-validation.md")
-        if late:
-            parts.append("the last `late:` lines of $RUN/questions.md")
+        # An interrupted round replays old answers, so what replaced them comes too.
+        if late or (fix_interrupted(r) and re.search(r"^late:", q, re.M)):
+            parts.append("the `late:` lines of $RUN/questions.md (each overrides the "
+                         "earlier answer or scope choice it names)")
         if not parts:
             parts.append("whatever the interrupted round left unfinished")
         # 6b is where the answers and the cut fold; a round that is owed only for

@@ -256,6 +256,14 @@ def case_pass_two_findings_come_before_the_human_plan(tmp: Path) -> None:
     rewrite_after(run / "plan.md", run / "plan-validation.md")
     expect("…and its new paths are validated before the writer", run, "6c",
            "PLAN VALIDATOR", 0)
+    # The user took a cut, reversed it at the hold, and a later round is cut off.
+    reversed_ = ANSWERED + "scope: B — drop CSV\nlate: keep CSV; replaces scope B\n"
+    (run / "questions.md").write_text(reversed_)
+    (run / "plan.md").write_text(PLAN + "\n## Fix log\nscope: chose B → dropped\n"
+                                 "PLAN_FIXING\n")
+    rewrite_after(run / "plan.md", run / "plan-validation.md")
+    expect("a replayed scope choice brings the decision that replaced it", run, "6b",
+           "`late:` lines", 0)
     # The planner's own spawn logs the cut, with no resume in between.
     run = mkrun(tmp / "spawn", files | {"plan-validation.md": SCOPE_CUT})
     rewrite_after(run / "plan-validation.md", run / "plan.md")

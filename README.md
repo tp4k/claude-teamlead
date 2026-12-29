@@ -245,10 +245,13 @@ The plugin installs five hooks without manual settings edits:
 - **`PreToolUse` (deny)** refuses implementer edits outside the brief's active scope fence. It makes no decision for other writes. Set scopeFence to false to disable this check.
 - **`PreToolUse` (step gate)** refuses planner, validator, or implementer dispatch when required earlier steps remain incomplete. Checks include config, promised review attempts, human plan, answers, Fix rounds, validation, and scope choices. Its step order matches run_state.py. It applies only to those roles in a real run. A failed Codex attempt does not block. Autopilot skips only configured skippable decisions.
 
-- **`PreToolUse` (worktree)** pre-approves `/teamlead:cycle`'s one
-  `EnterWorktree` switch, into the linked worktree its handover file in
-  `$TEAMLEAD_HOME/tasks/` names, and only for the session that wrote it. Any
-  other switch, or any other session, gets no decision.
+- **`PreToolUse` (worktree)** pre-approves `EnterWorktree({path})` into any
+  linked worktree git registered (checked by reading git's two-way admin-dir
+  link, so forged `.git` files don't count). The primary checkout, a plain
+  directory, or a `{name}` call that creates a tree gets no decision. It does
+  not remove Claude Code's own confirmation for a tree outside
+  `<project>/.claude/worktrees/`; that is why `/teamlead:cycle` creates its
+  worktree there.
 - **`UserPromptSubmit`** names the session after the run. It never overwrites a
   title you chose yourself.
 

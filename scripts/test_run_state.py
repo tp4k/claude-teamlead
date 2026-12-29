@@ -27,6 +27,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from run_state import Run
+
 RUN_STATE = Path(__file__).resolve().parent / "run_state.py"
 
 TASK = "Apply stacked coupons in a fixed order.\n\nflags: none\n"
@@ -1114,7 +1116,27 @@ def case_follow_up_run_in_a_cycle_worktree(tmp: Path) -> None:
            "4", "PLANNER", 0, home=cycle_home(tmp, CYCLE_FLAGS))
 
 
+def case_rounds_past_eleven_are_seen(tmp: Path) -> None:
+    briefs = {f"briefs/impl-ws1-r{n}.md": BRIEF for n in (1, 2, 11, 12, 23)}
+    run = Run(mkrun(tmp, briefs | {"briefs/impl-ws11-r40.md": BRIEF}))
+    check("round_of reads the highest brief, past round 11 and per stream",
+          (run.round_of(1), run.round_of(11), run.round_of(2)) == (23, 40, 1),
+          f"{run.round_of(1)}, {run.round_of(11)}, {run.round_of(2)}")
+
+
+def case_workstream_zero_is_a_stream(tmp: Path) -> None:
+    run = Run(mkrun(tmp, {"config.json": config(securityReview="when-needed"),
+                          "briefs/impl-ws0-r1.md": BRIEF}))
+    before = run.axes(0, 1)
+    run.skip_record(0, 1, "security").write_text("skipped\n")
+    check("a specialist skipped for WS-0 is not expected of it",
+          "security" in before and "security" not in run.axes(0, 1)
+          and "security" in run.axes(), f"{before} {run.axes(0, 1)} {run.axes()}")
+
+
 CASES = [
+    case_rounds_past_eleven_are_seen,
+    case_workstream_zero_is_a_stream,
     case_no_config_is_step_3a,
     case_codex_wanted_but_never_started,
     case_codex_hard_on_a_simple_plan,

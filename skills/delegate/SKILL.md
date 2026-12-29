@@ -166,13 +166,13 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     Apply upgraded input:, hot:, and public: tags for review selection.
     A validator may upgrade no to yes. Ignore any attempted downgrade and retain yes.
 6d. HOLD GATE: ask before implementation when any condition applies:
-    humanReadablePlan=pause → the user explicitly requested a pause.
-      The hold message prints the absolute path of $RUN/plan-human.md on its own line,
-      resolved, never `$RUN/…` or a bare filename. Regenerate it first if the plan changed.
+    humanReadablePlan=pause → the user explicitly requested a pause. Regenerate plan-human.md first if the plan changed.
     plan-triage.md contains CONFIRMED findings → show the corrected plan for confirmation.
     complex=yes with no design review → ask for confirmation of the unreviewed design.
     --autopilot skips these holds except an explicit humanReadablePlan=pause.
     Complexity alone does not hold a plan with a clean design review.
+    For EVERY hold, when $RUN/plan-human.md exists: print its resolved absolute path (never `$RUN/…`) on its
+    own line right before the card, and repeat it in the card's `question` text (the user may see only the card).
 6e. FINAL ADAPTIVE ASSESSMENT, after answers, fixes, validation and holds:
     Run `python3 $PLUGIN/scripts/workflow_profile.py $RUN --preflight`.
     candidate=false → state the reason and continue with standard routing.
@@ -477,7 +477,7 @@ Use one to three sentences between rounds. State ready streams, verification res
 - Sending batched prose questions or option labels consisting only of letters.
 - Claiming visible success without required manual checks.
 - Adding living sections to simple plans or putting the run plan in the repository.
-- Bypassing step 6d or using transcript flags instead of config.json.
+- Bypassing step 6d, omitting the absolute plan-human.md path from its card, or using transcript flags instead of config.json.
 - Polling background Codex review or treating its failure as a dispatch blocker.
 - Performing the initial review instead of triaging independent findings.
 - Using the validator correction round for a new design review.

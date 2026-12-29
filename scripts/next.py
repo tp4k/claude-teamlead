@@ -795,7 +795,7 @@ class Router:
                 return False
         elif not cap_reached(rnd, self.r.cap):
             return False
-        if self.equivalents(ws) is None:
+        if self.equivalents(ws, rnd) is None:
             return False
         try:
             archive = archive_reports.archive_reports(self.run, [ver, mut])
@@ -936,15 +936,15 @@ class Router:
 
     def probes(self, ws: int, rnd: int) -> Path | None:
         """The implementer's probe file; the tag spelling only for older runs."""
-        if not ws:  # coordinator-fix verification has no brief, so no probes
+        if not rnd:  # coordinator-fix verification has no brief, so no probes
             return None
         return run_state.first(self.run / f"probes-ws{ws}-r{rnd}.json",
                                self.run / f"probes-{self.r.tag(ws, rnd)}.json")
 
-    def equivalents(self, ws: int) -> Path | None:
+    def equivalents(self, ws: int, rnd: int) -> Path | None:
         """The user-accepted equivalent mutants, once every decision is logged."""
         path = self.run / f"equivalents-ws{ws}.json"
-        if not ws or not path.exists():  # no waivers for coordinator fixes
+        if not rnd or not path.exists():  # no waivers for coordinator fixes
             return None
         try:
             entries = mutate.load_equivalents(str(path))
@@ -981,7 +981,7 @@ class Router:
         base = self.base()
         steps = self.verifier_commands(commands, check, base, commits,
                                        mutation_out, reds, self.probes(ws, rnd),
-                                       self.equivalents(ws))
+                                       self.equivalents(ws, rnd))
         n = 1
         extra: list[str] = []
         if reds:

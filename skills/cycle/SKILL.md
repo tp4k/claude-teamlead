@@ -38,7 +38,7 @@ git rev-parse --path-format=absolute --git-common-dir
 Use that path's parent as `<repo>`. `--show-toplevel` can return a linked worktree and incorrectly nest another tree.
 
 - **Slug:** use `--slug` or derive `<issue-number>-<two-or-three-word-kebab>` from the task. Examples: `980-toolgate`, `deferred-ledger`. Use lowercase `[a-z0-9-]`, at most 30 characters. Do not ask the user to derive it. The slug identifies worktree, branch, run, and session.
-- **Worktree:** `<repo-parent>/<repo-name>-<slug>`, beside the repository.
+- **Worktree:** `<repo>/.claude/worktrees/<repo-name>-<slug>`. Claude Code confirms every `EnterWorktree` into a tree outside the session's `<project>/.claude/worktrees/`, and no hook or `permissions.allow` rule can pre-approve that confirmation (verified headless, 2026-11-24). Only a tree under that directory enters silently. Exception: when `<repo>` is under `~/.claude`, use `~/<repo-name>-<slug>`, because a plugin worktree inside `~/.claude/skills` registers as a duplicate plugin; the confirmation then appears once.
 - **Branch:** `<type>/<slug>`. Derive type as fix, feat, chore, or docs from the task.
 - **Base:** use `--base`, otherwise main.
 
@@ -123,7 +123,7 @@ Preserve the exact request. Write the file even when normal execution does not r
 EnterWorktree({ path: "<worktree>" })
 ```
 
-Write the task file first and supply the same absolute worktree path. The allow-cycle-worktree hook checks both the worktree and session ID. It grants no other session access. It also requires a worktree created within 30 minutes. Slow bootstrap or decision waits can therefore cause a permission prompt. A missing or incorrect ID has the same effect.
+Write the task file first and supply the same absolute worktree path. A tree under `<repo>/.claude/worktrees/` (step 1) enters without a prompt. A tree anywhere else makes Claude Code ask for confirmation, which the allow-cycle-worktree hook cannot suppress. Never work around that prompt by relaunching or asking the user to `cd`.
 
 The move updates cwd, write access, workspace roots, CLAUDE.md, and settings. Report this line and continue into part 2:
 

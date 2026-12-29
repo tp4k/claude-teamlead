@@ -22,6 +22,7 @@ No pytest dependency, like every other suite here.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -31,6 +32,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import next as next_step
 import run_metrics
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -662,6 +664,15 @@ def case_probes_file_reaches_the_mutation_gate(tmp: Path) -> None:
     mutate = next((ln for ln in p.splitlines() if "mutate.py" in ln), "")
     check("one stream: probes-ws1-r1.json reaches --probes, beating probes-r1.json",
           f"--probes {w3.run}/probes-ws1-r1.json" in mutate, r.detail())
+
+    # Workstream 0 is a real stream; round 0 is the coordinator-fix verification.
+    w3.put("probes-ws0-r1.json", "[]\n")
+    w3.put("probes-ws0-r0.json", "[]\n")
+    router = next_step.Router(w3.run, argparse.Namespace())
+    check("WS-0 keeps its probes; a coordinator-fix verification has none",
+          router.probes(0, 1) == w3.run / "probes-ws0-r1.json"
+          and router.probes(0, 0) is None,
+          f"{router.probes(0, 1)} {router.probes(0, 0)}")
 
 
 def case_implementer_files_use_the_ws_name(tmp: Path) -> None:

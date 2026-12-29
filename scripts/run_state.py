@@ -142,7 +142,7 @@ class Run:
                      if (m := re.match(r"impl-ws(\d+)-r\d+\.md$", f.name))}
         return sorted(found) or [1]
 
-    def axes(self, ws: int = 0, rnd: int = 1) -> tuple[str, ...]:
+    def axes(self, ws: int | None = None, rnd: int = 1) -> tuple[str, ...]:
         """Which reviewers this round is meant to produce.
 
         Round 1 is the run-wide set: code always, the specialists unless a flag
@@ -164,8 +164,8 @@ class Run:
         """
         allowed = tuple(a for a in AXES if a == "code" or (
             self.setting(a) != "off"
-            and not (ws and self.skip_record(ws, rnd, a).exists())))
-        if rnd < 2 or not ws:
+            and not (ws is not None and self.skip_record(ws, rnd, a).exists())))
+        if rnd < 2 or ws is None:
             return allowed
         carried = self.carried(ws, rnd)
         return tuple(a for a in allowed if a == "code" or a not in carried)
@@ -236,8 +236,9 @@ class Run:
 
     def round_of(self, ws: int) -> int:
         """The highest round with a brief — the round actually in play."""
-        rounds = [r for r in range(1, 12) if self.brief(ws, r).exists()]
-        return rounds[-1] if rounds else 1
+        rounds = [int(m.group(1)) for f in (self.run / "briefs").glob("impl-*.md")
+                  if (m := re.match(rf"impl-ws{ws}-r(\d+)\.md$", f.name))]
+        return max(rounds, default=1)
 
 
 def stream_line(r: Run, ws: int) -> str:

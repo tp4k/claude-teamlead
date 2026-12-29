@@ -1275,10 +1275,14 @@ class Router:
                     output.exists()
                     and output.stat().st_mtime_ns > rewritten.get(str(output), 0)):
                 return still_out(output)
-        # A newer gate would hide the question this one still has open.
-        if run_state.replan_owed(self.r)[1] in ("ask", "line", "replan"):
-            raise Halt(f"Cannot retry gate while its re-plan (gate-replan-r{g}.md) is "
-                       "unsettled: call next.py without --retry-gate and finish it")
+        # Those briefs carry the user's scope answer and the corrected constraints,
+        # which no later triage would write again.
+        if (self.run / f"gate-replan-r{g}.md").exists() and any(
+                self.r.brief(ws, rnd + 1).exists()
+                for ws, rnd in self.reported_rounds().items()):
+            return self.refuse_retry(
+                f"while the rework of its re-plan (gate-replan-r{g}.md) is not "
+                "coded: call next.py without --retry-gate and finish it")
         pending: list[Path] = []
         for brief in (self.run / "briefs").glob("*-ws*-r*.md"):
             match = re.fullmatch(r"(impl|docs)-ws(\d+)-r(\d+)\.md", brief.name)

@@ -957,7 +957,8 @@ def triage_verdict(path: Path) -> str:
         if not value or "|" in field:
             return ""
         found.add(value.group(1).upper())
-        found.update(w for w in re.findall(r"[A-Z]+(?:_[A-Z]+)*", field.upper())
+        note = re.sub(r"\w+=\S*", "", field).upper()  # a path may say "stop"
+        found.update(w for w in re.findall(r"[A-Z]+(?:_[A-Z]+)*", note)
                      if w in TRIAGE_VERDICTS)
     return found.pop() if len(found) == 1 else ""
 

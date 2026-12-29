@@ -2197,6 +2197,10 @@ def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
               and "replace every `VERDICT:` line" in r.out, r.detail())
     check("an invalid gate triage logs no decision",
           "ship it" not in w.read("decisions-log.md"), w.read("decisions-log.md"))
+    path = w.put("triage-gate-r4.md", "VERDICT: NEEDS_REWORK rows=1 "
+                 "rework_brief=/tmp/stop-loop/briefs/impl-ws1-r5.md\n")
+    check("a path in the metadata is no second verdict",
+          run_state.triage_verdict(path) == "NEEDS_REWORK", path.read_text())
     w = interrupted("moved")
     reviewed = w.head()
     w.commit("coordinator: a note")
@@ -2292,7 +2296,7 @@ def case_no_gate_retry_past_an_open_scope_question(tmp: Path) -> None:
     def refused(state: str) -> None:
         r = w.step("--retry-gate")
         check(f"no gate retry {state}",
-              r.code == 1 and "unsettled" in r.out and brief.exists(), r.detail())
+              r.code == 1 and "is not coded" in r.out and brief.exists(), r.detail())
 
     w.put("gate-replan-r4.md", "Which one?\n")
     refused("while the re-plan has no routing line")
@@ -2324,8 +2328,11 @@ def case_no_gate_retry_under_a_replan(tmp: Path) -> None:
           r.detail())
     replan.write_text("Dropped X.\n\nSCOPE_CHANGE: no\n")
     r = w.step("--retry-gate")
-    check("...and goes ahead once it has reported",
-          r.code == 0 and "Codex gate 5" in r.out and not brief.exists(), r.detail())
+    check("...and until the corrected brief is coded, which no triage would rewrite",
+          r.code == 1 and "is not coded" in r.out and brief.exists(), r.detail())
+    w.gate_round(1, 5)
+    r = w.step("--retry-gate")
+    check("...then it goes ahead", r.code == 0 and "Codex gate 5" in r.out, r.detail())
 
 
 def case_a_replan_owes_no_second_validation(tmp: Path) -> None:

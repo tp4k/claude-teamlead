@@ -1401,6 +1401,10 @@ class Router:
         if what != "triage":
             return None
         self.gate_verdict(g)  # halts on a file without its verdict
+        # A redo that died between its two moves left the old re-plan behind.
+        replan, redone = self.run / f"gate-replan-r{g}.md", self.redone_triages(g)
+        if redone and replan.exists():
+            replan.rename(redone[-1].parent / replan.name)
         return self.archive_gate_briefs(g)
 
     def gate_verdict(self, k: int) -> str:

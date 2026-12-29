@@ -2124,6 +2124,12 @@ def case_an_answer_can_leave_nothing_to_code(tmp: Path) -> None:
         check(f"{verdict}: a planner that loses the briefs without an answer skips "
               "nothing", r.kinds() == ["teamlead:triage"] and "gate 4" in r.out,
               r.detail())
+        moved = next((w.run / "report-history").glob("gate-r4-redo-*"))
+        (moved / "gate-replan-r4.md").rename(w.run / "gate-replan-r4.md")
+        r = w.step("--redo")
+        check(f"{verdict}: a redo that died before moving the re-plan is resumed",
+              r.kinds() == ["teamlead:triage"] and "gate 4" in r.out
+              and not (w.run / "gate-replan-r4.md").exists(), r.detail())
         w.gate_triage(4, verdict)
         w.rework_brief(1, 5)
         r = w.step()

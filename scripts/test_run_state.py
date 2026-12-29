@@ -348,6 +348,8 @@ def case_open_design_rows_are_asked(tmp: Path) -> None:
         tmp / "g", files | {"questions.md": "No open questions.\n\n## Answers\n"
                                             "design: OPEN 1\n"
                                             "design: OPEN 1, C2 —\n"
+                                            "design: OPEN 1 C2 — no comma\n"
+                                            "design: OPEN 1, C2 - a hyphen\n"
                                             "design: keep one queue\n"}),
         "6", "still unanswered (2)", 1)
     expect("a run already implementing is not sent back for old wording", mkrun(
@@ -604,6 +606,10 @@ def case_scope_line_outside_answers_is_not_a_choice(tmp: Path) -> None:
           and "Scope decision:" not in r.stdout)
     check("a `scope:` line outside `## Answers` still asks the scope card", ok,
           f"exit={r.returncode} out={r.stdout.strip()!r}")
+    (run / "plan-validation.md").write_text(VALID)
+    r = state(run)
+    check("... and with no cut proposed it starts no Fix round",
+          r.returncode == 0 and "step: 7" in r.stdout, r.stdout.strip())
 
 
 def case_smaller_none_is_not_a_decision(tmp: Path) -> None:

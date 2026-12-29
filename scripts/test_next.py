@@ -1951,7 +1951,9 @@ def case_a_replan_asks_only_about_agreed_scope(tmp: Path) -> None:
     r = w.step()
     check("the answer goes back to the planner, not to the implementer",
           r.kinds() == ["teamlead:planner"]
-          and "including `replan 4:`" in r.spawns()[0][1], r.detail())
+          and "including `replan 4:`" in r.spawns()[0][1]
+          and f"the question in {w.run}/gate-replan-r4.md" in r.spawns()[0][1],
+          r.detail())
     replan.write_text("Drop Y too?\n\nSCOPE_CHANGE: yes\n")
     r = w.step()
     check("a second question is not taken as answered by the first answer",
@@ -1993,6 +1995,43 @@ def case_a_half_done_sibling_needs_no_replan(tmp: Path) -> None:
     r = w.step("--redo")
     check("once one stream coded its rework, the other is not sent back to planning",
           r.kinds() == ["teamlead:implementer"], r.detail())
+
+
+def case_a_brief_the_planner_added_is_coded_too(tmp: Path) -> None:
+    w = World(tmp, streams=2, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    w.step("--redo")
+    w.rework_brief(2, 2)
+    w.put("gate-replan-r4.md", "Causes.\n\nSCOPE_CHANGE: no\n")
+    r = w.step()
+    check("both the pending and the added brief go to implementers",
+          r.kinds() == ["teamlead:implementer"] * 2, r.detail())
+    w.gate_round(2, 2)
+    r = w.step("--redo")
+    check("one stream done, the other is still coded, without a second re-plan",
+          r.kinds() == ["teamlead:implementer"], r.detail())
+    w.gate_round(1, 5)
+    r = w.step()
+    check("both done, the next gate runs", "Codex gate 5" in r.out, r.detail())
+
+
+def case_a_dead_gate_triage_reopens_no_docs_fix(tmp: Path) -> None:
+    w = World(tmp, cap=1)
+    all_approved(w)
+    w.put("triage-r1.md", "VERDICT: NEEDS_REWORK\n")
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix\n")
+    w.step()
+    fix = w.commit("docs-fix: README row", "README.md")
+    w.put("docs-fix-ws1-r1.md", f"DOCS_FIXED rows=1 commit={fix}\n")
+    w.step()
+    w.codex_review(1)
+    w.step()
+    w.put("briefs/docs-ws1-r1.md", "# Docs fix of a gate triage that died\n")
+    r = w.step("--redo")
+    check("a dead gate triage's docs brief is archived and only the gate triage "
+          "reruns", r.kinds() == ["teamlead:triage"] and "gate 1" in r.out
+          and not (w.run / "briefs" / "docs-ws1-r1.md").exists(), r.detail())
 
 
 def case_the_replan_line_must_be_the_last(tmp: Path) -> None:
@@ -2057,7 +2096,9 @@ def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
                 "Verdict: APPROVED | APPROVED_WITH_NOTES | NEEDS_REWORK | STOP\n",
                 "Verdict: NEEDS_REWORK\n\nVERDICT: APPROVED\n",
                 "> Verdict: APPROVED\n", "Verdict: **APPROVED** | STOP\n",
-                "Verdict:\nAPPROVED\n",
+                "Verdict:\nAPPROVED\n", "Verdict: APPROVED / NEEDS_REWORK\n",
+                "Verdict: APPROVED or STOP\n",
+                "Verdict: APPROVED\nVERDICT: NEEDS_REWORK | STOP\n",
                 "recommended: ship it\nVerdict: APPROVED\nVERDICT: NEEDS_REWORK\n"):
         w.put("triage-gate-r4.md", cut)
         r = w.step("--redo")
@@ -2928,6 +2969,8 @@ CASES = [
     case_a_replan_asks_only_about_agreed_scope,
     case_a_stray_commit_skips_no_replan,
     case_a_half_done_sibling_needs_no_replan,
+    case_a_brief_the_planner_added_is_coded_too,
+    case_a_dead_gate_triage_reopens_no_docs_fix,
     case_the_replan_line_must_be_the_last,
     case_a_dead_gate_triage_is_rerun,
     case_a_half_written_gate_triage_authorizes_nothing,

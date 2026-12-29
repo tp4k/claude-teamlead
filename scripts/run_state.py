@@ -938,16 +938,24 @@ def newest_gate(r: Run) -> tuple[int, int]:
 
 TRIAGE_VERDICTS = ("APPROVED", "APPROVED_WITH_NOTES", "NEEDS_REWORK",
                    "NEEDS_DECISION", "STOP")
-# `Verdict: A | B | …` is the unfilled template, so a value before a `|` is none.
-TRIAGE_VERDICT = re.compile(
-    r"^[ \t#*_`]*verdict[ \t*_`]*:[ \t*_`]*([A-Z_]+)\b(?![ \t*_`]*\|)", re.I | re.M)
+TRIAGE_VERDICT = re.compile(r"^[ \t#*_`]*verdict[ \t*_`]*:(.*)$", re.I | re.M)
 
 
 def triage_verdict(path: Path) -> str:
-    """A finished triage's verdict; "" for a missing, cut-off or undecided one."""
+    """A finished triage's verdict; "" for a missing, cut-off or undecided one.
+
+    Every `Verdict:` line must open with a verdict, and all of them together may
+    name only one: `A | B`, `A or B` and two lines that differ decide nothing.
+    """
     text = path.read_text(errors="replace") if path.exists() else ""
-    found = {v.upper() for v in TRIAGE_VERDICT.findall(text)}
-    return found.pop() if len(found) == 1 and found <= set(TRIAGE_VERDICTS) else ""
+    found: set[str] = set()
+    for field in TRIAGE_VERDICT.findall(text):
+        words = [w.strip("_") for w in re.findall(r"[A-Z_]+", field.upper())]
+        words = [w for w in words if w]
+        if not words or words[0] not in TRIAGE_VERDICTS:
+            return ""
+        found.update(w for w in words if w in TRIAGE_VERDICTS)
+    return found.pop() if len(found) == 1 else ""
 
 
 def replan_owed(r: Run) -> tuple[int, str]:

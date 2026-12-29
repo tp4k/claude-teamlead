@@ -707,6 +707,7 @@ class Router:
         if tv == "STOP":
             raise Halt(f"{tri.name} says STOP: read it and take it to the user")
         docs = self.run / "briefs" / f"docs-ws{ws}-r{rnd}.md"
+        out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
         if tv in LOGGED:
             self.log_decisions(tri)
         if tv == "NEEDS_DECISION":
@@ -714,12 +715,13 @@ class Router:
         if tv != "NEEDS_REWORK":
             return None
         if docs.exists():
-            out = self.run / f"docs-fix-ws{ws}-r{rnd}.md"
             # A report older than its brief answered an earlier version of it.
             if (not out.exists()
                     or out.stat().st_mtime_ns < docs.stat().st_mtime_ns):
                 return Need("writer", ws, rnd)
             self.check_docs_fix(out, docs)
+            return None
+        if out.exists():  # done; a dead gate triage's brief of that name was archived
             return None
         if cap_reached(rnd, r.cap):
             raise Halt(self.cap_msg(rnd))
@@ -1386,9 +1388,12 @@ class Router:
         if what == "ask":
             raise Halt(f"{out.name} says the root-cause fix changes the agreed scope: "
                        "ask the user its question, append `replan "
-                       f"{k}: <choice>` under ## Answers in questions.md, then "
-                       "call again")
+                       f"{k}: <the full decision and what it replaces, readable "
+                       "without the question>` as one line under ## Answers in "
+                       "questions.md, then call again")
         tri = self.run / f"triage-gate-r{k}.md"
+        asked = (f", including `replan {k}:`, which answers the question in {out}: "
+                 "read that report before you replace it" if what == "replan" else "")
         rounds = self.reported_rounds()
         names = {ws: self.r.brief(ws, rnd + 1) for ws, rnd in rounds.items()}
         pending = [str(p) for p in names.values() if p.exists()]
@@ -1401,7 +1406,7 @@ class Router:
             f"$RUN = {self.run}. Repo: {self.repo}. Gate: {k}.",
             f"Inputs: {self.run}/triage-gate-r*.md (newest: {tri.name}), "
             f"{self.run}/plan.md, {self.run}/questions.md for every "
-            f"answer{f', including `replan {k}:`' if what == 'replan' else ''}.",
+            f"answer{asked}.",
             f"Pending rework briefs to rewrite: {', '.join(pending)}.",
             "Briefs you may add, one per other workstream: "
             f"{'; '.join(spare) or 'none'}.",

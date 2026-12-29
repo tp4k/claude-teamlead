@@ -676,7 +676,8 @@ def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
                     f"({rows}), each choice appended to questions.md's ## Answers as "
                     "`design: OPEN <row> — <choice>`")
     cut = scope_cut(r) if ask_cut else ""
-    chosen = next((ln for ln in q.splitlines() if ln.startswith("scope:")), "")
+    chosen = next((ln for ln in given_answers(q).splitlines()
+                   if ln.startswith("scope:")), "")
     if cut and not chosen:
         owed.append(f"the scope selection ({cut}): one option per A)/B)/C) line, "
                     "its `scope:` line appended to questions.md's ## Answers")
@@ -860,7 +861,8 @@ def plan_next(r: Run) -> tuple[int | str, str, str, bool] | None:
                 "validator's findings ride along in the same turn; options labelled "
                 "with their own words", True)
     pv = verdict(pv_file)
-    chosen = next((ln for ln in q.splitlines() if ln.startswith("scope:")), "")
+    chosen = next((ln for ln in given_answers(q).splitlines()
+                   if ln.startswith("scope:")), "")
     # A cut the user accepted and nobody applied is the exact failure the selection
     # exists to prevent, and it is derivable: Fix mode logs `scope: chose …` into
     # plan.md, so an accepted letter with no such line means the round never ran.

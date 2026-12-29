@@ -591,6 +591,21 @@ def case_scope_cut_gets_its_own_card(tmp: Path) -> None:
           f"exit={r.returncode} out={r.stdout.strip()!r}")
 
 
+def case_scope_line_outside_answers_is_not_a_choice(tmp: Path) -> None:
+    """Only `## Answers` holds what the user chose. A note that quotes a scope line
+    must neither hide the scope card nor start a Fix round nobody picked."""
+    noted = ANSWERED + "\n## Notes\n\nscope: B — fold WS-2 into WS-1\n"
+    run = mkrun(tmp, {"task.md": TASK, "plan.md": PLAN_2WS, "questions.md": noted,
+                      "plan-validation.md": SCOPE_CUT,
+                      "briefs/impl-ws1-r1.md": BRIEF, "briefs/impl-ws2-r1.md": BRIEF})
+    r = state(run)
+    ok = (r.returncode == 1 and "step: 6 " in r.stdout
+          and "scope selection (fold WS-2 into WS-1)" in r.stdout
+          and "Scope decision:" not in r.stdout)
+    check("a `scope:` line outside `## Answers` still asks the scope card", ok,
+          f"exit={r.returncode} out={r.stdout.strip()!r}")
+
+
 def case_smaller_none_is_not_a_decision(tmp: Path) -> None:
     """`none — already minimal` is the common answer. Turning it into a choice
     would make every run ask the user a question with one real option."""
@@ -1382,6 +1397,7 @@ CASES = [
     case_pass_two_cut_logging_has_two_guards,
     case_validator_findings_fold_into_the_one_round,
     case_scope_cut_gets_its_own_card,
+    case_scope_line_outside_answers_is_not_a_choice,
     case_smaller_none_is_not_a_decision,
     case_accepted_cut_that_was_never_applied,
     case_applied_cut_dispatches,

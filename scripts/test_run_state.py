@@ -309,6 +309,17 @@ def case_open_design_rows_are_asked(tmp: Path) -> None:
                                             "1. recommendation accepted\n"}),
         "6", "four cards at most, the rest on the next turn) — one card per question "
              "of questions.md still unanswered (2)", 1)
+    asked = "# Open questions\n\n1. Round up?\n2. Keep it?\n\n## Answers\n"
+    expect("a blank answer, or one outside ## Answers, settles nothing", mkrun(
+        tmp / "j", files | {"questions.md": asked + "1. \n2.\n\n## Notes\n1. see spec\n"
+                                            "design: OPEN 1, C2 — an example\n"}),
+        "6", "still unanswered (1, 2); and one card per OPEN row of plan-triage.md "
+             "still unanswered (2)", 1)
+    expect("a second ## Answers block counts too", mkrun(
+        tmp / "k", files | {"questions.md": asked + "1. up\n\n## Notes\nx\n\n"
+                                            "## Answers\n2. keep\n"
+                                            "design: OPEN 1, C2 — one queue\n"}),
+        "6b", "design: OPEN 1, C2", 0)
     expect("a CONFIRMED finding's answer settles no OPEN row", mkrun(
         tmp / "f", files | {"questions.md": "No open questions.\n\n## Answers\n"
                                             "design: open the queue lazily\n"
@@ -325,8 +336,7 @@ def case_open_design_rows_are_asked(tmp: Path) -> None:
         tmp / "h", files | {
             "plan.md": PLAN + "\n## Fix log\n- folded\n",
             "implementer-ws1-r1.md": "DONE\n",
-            "questions.md": "No open questions.\n\n## Answers\n"
-                            "design: keep one queue\n"}),
+            "questions.md": asked + "Round up, keep it.\ndesign: keep one queue\n"}),
         "10", "brief missing", 0)
     auto = json.loads(config()) | {"autopilot": True}
     expect("autopilot decides them itself, and says so", mkrun(

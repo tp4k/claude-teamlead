@@ -617,6 +617,11 @@ def plan_written_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     return None
 
 
+def given_answers(q: str) -> str:
+    """The text of every `## Answers` section, without the sections between them."""
+    return "\n".join(re.findall(r"^## Answers(.*?)(?=^## |\Z)", q, re.M | re.S))
+
+
 def implementing(r: Run) -> bool:
     """Whether implementers have reported, so the plan was settled long ago.
 
@@ -636,7 +641,7 @@ def open_design_rows(r: Run, q: str) -> int:
         return 0
     counts = re.findall(r"OPEN\s+(\d+)", r.text("plan-triage.md"))
     lines = re.findall(r"^design: OPEN +([\w-]+(?: *, *[\w-]+)*) *— *\S",
-                       q.partition("## Answers")[2], re.M)
+                       given_answers(q), re.M)
     settled = {row for ln in lines for row in re.findall(r"[\w-]+", ln)}
     return max(0, int(counts[-1]) - len(settled)) if counts else 0
 
@@ -656,9 +661,9 @@ def relay_owed(r: Run, q: str, ask_cut: bool = True) -> str:
         owed.append("one card per CONFIRMED design choice, then one per question "
                     "in questions.md")
     # The batches of four can split here too, with only the first one answered.
-    asked, answered, answers = q.partition("## Answers")
+    asked, answered, _ = q.partition("## Answers")
     left = (set(re.findall(r"^(\d+)\.\s", asked, re.M))
-            - set(re.findall(r"^(\d+)\.\s", answers, re.M)))
+            - set(re.findall(r"^(\d+)\. +\S", given_answers(q), re.M)))
     if answered and left and not implementing(r):
         owed.append("one card per question of questions.md still unanswered "
                     f"({', '.join(sorted(left, key=int))})")

@@ -977,9 +977,41 @@ def replan_answered(r: Run, k: int) -> bool:
     return any(g == k for g, _ in replan_answers(r.text("questions.md")))
 
 
+# How next.py opens the rework brief it writes itself. Only the opening counts: a
+# triage's brief may quote the words.
+ROUTER_BRIEF = re.compile(
+    r"# Implementer brief — WS-\d+ — round \d+\n\n"
+    r"Rework after the verification gate of round \d+\. Written by next\.py;")
+
+
 def router_written(brief: Path) -> bool:
     """Whether next.py wrote this rework brief itself, after a failed verification."""
-    return "Written by next.py" in brief.read_text(errors="replace")
+    return brief.exists() and bool(
+        ROUTER_BRIEF.match(brief.read_text(errors="replace")))
+
+
+def gate_rework(r: Run, ws: int, rnd: int) -> bool:
+    """Whether code round `rnd` is a gate's, not next.py's or the stream triage's.
+
+    A stream triage's NEEDS_REWORK is code unless the round has a docs brief.
+    """
+    tri = r.phase_file("triage", ws, rnd - 1)
+    docs = r.run / "briefs" / f"docs-ws{ws}-r{rnd - 1}.md"
+    stream = (tri is not None and triage_verdict(tri) == "NEEDS_REWORK"
+              and not docs.exists()
+              and not (r.run / f"docs-fix-ws{ws}-r{rnd - 1}.md").exists())
+    return not stream and not router_written(r.brief(ws, rnd))
+
+
+def stream_docs(r: Run, ws: int, rnd: int, started: int) -> bool:
+    """Whether the unwritten docs brief of `rnd` is the stream triage's.
+
+    Streams settle before a gate starts, so only a triage newer than it is open.
+    """
+    tri = r.phase_file("triage", ws, rnd)
+    return (tri is not None and tri.stat().st_mtime_ns > started
+            and triage_verdict(tri) in ("NEEDS_REWORK", "NEEDS_DECISION")
+            and not (r.run / f"docs-fix-ws{ws}-r{rnd}.md").exists())
 
 
 def replan_owed(r: Run) -> tuple[int, str]:
@@ -990,26 +1022,26 @@ def replan_owed(r: Run) -> tuple[int, str]:
     `replan`: the user answered its scope question. `ask`: that question is open.
     `line`: the report does not end in its routing line. "": nothing is owed.
     Commits prove nothing here, since a coordinator-fix moves HEAD too; an
-    implementer report newer than the gate does. A brief next.py wrote after a
-    failed verification is whole and no gate's rework: nothing is owed for it, and
-    its report does not say that the gate's own rework was coded.
+    implementer report newer than the gate does. A brief of a stream triage or
+    of next.py is whole and no gate's rework: nothing is owed for it, and its
+    report does not say that the gate's own rework was coded.
     """
     k, started = newest_gate(r)
     coded = any(
         (rep := r.report(ws, rnd)) is not None and rep.stat().st_mtime_ns > started
-        and not (r.brief(ws, rnd).exists() and router_written(r.brief(ws, rnd)))
+        and gate_rework(r, ws, rnd)
         for ws in r.roster for rnd in range(1, r.round_of(ws) + 1))
     decided = triage_verdict(r.run / f"triage-gate-r{k}.md")
-    briefs = [r.brief(ws, r.round_of(ws)) for ws in r.roster
-              if r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None]
-    from_triage = [b for b in briefs if not router_written(b)]
+    pending = [(ws, r.round_of(ws)) for ws in r.roster
+               if r.round_of(ws) > 1 and r.report(ws, r.round_of(ws)) is None]
+    from_gate = any(gate_rework(r, ws, rnd) for ws, rnd in pending)
     if k and not decided:
-        return k, "" if coded or (briefs and not from_triage) else "triage"
+        return k, "" if coded or (pending and not from_gate) else "triage"
     out = r.run / f"gate-replan-r{k}.md"
     # Either verdict asks for code only with a brief, which a re-plan may have
     # deleted since: rework can be docs-only, and a decision can need none.
     rework = decided in ("NEEDS_REWORK", "NEEDS_DECISION") and (
-        out.exists() or bool(from_triage))
+        out.exists() or from_gate)
     if not k or k % REPLAN_EVERY or not rework:
         return k, ""
     if not out.exists():

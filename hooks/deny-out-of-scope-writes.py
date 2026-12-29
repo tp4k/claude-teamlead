@@ -109,11 +109,9 @@ def brief_from_prompt(transcript: Path) -> Path | None:
 def scope_patterns(brief: Path) -> list[str]:
     """The brief's ```scope fence, falling back down the rounds to round 1.
 
-    A workstream's file scope is set once, by the planner, and a rework round
-    inherits it — so a coordinator-written brief that omits the fence should
-    resolve to the same answer rather than to no answer. Walking down is also
-    what keeps the fence a *planner* obligation: one author, one place to get it
-    right.
+    The planner sets a workstream's file scope in round 1, and a gate re-plan may
+    replace it in a rework brief. Every later round inherits the newest fence, so
+    a brief that omits it resolves to that answer rather than to no answer.
     """
     match = re.fullmatch(r"impl-ws(\d+)-r(\d+)\.md", brief.name)
     if match is None:

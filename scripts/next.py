@@ -1293,6 +1293,11 @@ class Router:
             if not match or brief.stat().st_mtime_ns < started:
                 continue
             kind, ws, rnd = match.group(1), int(match.group(2)), int(match.group(3))
+            # Verifier and stream-review rework outlives a gate triage that died.
+            if not self.args.retry_gate and (
+                    not run_state.gate_rework(self.r, ws, rnd) if kind == "impl"
+                    else run_state.stream_docs(self.r, ws, rnd, started)):
+                continue
             if kind == "impl":
                 if rnd == 1 or self.r.report(ws, rnd) is not None:
                     continue

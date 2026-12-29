@@ -225,7 +225,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
         teamlead:writer fixes it in one `docs-fix:` commit (`commit=none` for run-dir-only rows); no re-review follows.
       NEEDS_DECISION → each row carries `recommended:`; next.py appends the taken choice to
         decisions-log.md, then routes it as a docs-only rework if a docs brief exists, else as APPROVED_WITH_NOTES.
-      STOP → it hit reworkCap or found a plan/spec defect. Relay its findings history to the user.
+      STOP → it hit reworkCap, found a plan/spec defect, or, with the gate off, a defect another workstream owns. Relay its findings history to the user.
     reworkCap counts reworks: cap 3 allows rework rounds 2–4. A NEEDS_REWORK after round 4 halts.
     Dispatch dependent streams when their dependencies are approved. Do not loop indefinitely.
 10a. CODEX GATE (codexCodeReview=on; `off` goes to 11). After every stream is approved (or eligible adaptive verification passes) and any
@@ -384,7 +384,7 @@ Misreporting CANNOT_RUN can cause repeated changes to working code. Scope monore
 
 ## Triage (step 10) — an opus agent, not you
 
-`teamlead:triage` follows `references/roles/triage.md`: worst verdict wins, duplicates merge into one row, spec growth is demoted to Notes, and the next re-review set is recorded. Verdicts are APPROVED, APPROVED_WITH_NOTES, NEEDS_REWORK, NEEDS_DECISION, and STOP (`reworkCap`). The return line adds `docs_only=yes|no` and `decisions=<n>`. On NEEDS_REWORK it writes `briefs/impl-ws<N>-r<M+1>.md`, or `briefs/docs-ws<N>-r<M>.md` when every row is a documentation claim.
+`teamlead:triage` follows `references/roles/triage.md`: worst verdict wins, duplicates merge into one row, spec growth is demoted to Notes, and the next re-review set is recorded. Verdicts are APPROVED, APPROVED_WITH_NOTES, NEEDS_REWORK, NEEDS_DECISION, and STOP (reasons: loop step 10). The return line adds `docs_only=yes|no` and `decisions=<n>`. On NEEDS_REWORK it writes `briefs/impl-ws<N>-r<M+1>.md`, or `briefs/docs-ws<N>-r<M>.md` when every row is a documentation claim.
 
 You read neither the reviews nor the triage file to route: `next.py` routes on the return line. In measured runs, reading the reviews and writing triage plus the rework brief were two of the coordinator's three largest output turns.
 

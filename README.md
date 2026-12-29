@@ -68,7 +68,7 @@ flowchart TD
 
     HALT(["HALT — the plan contradicts an ADR"])
     YOU(["you confirm"])
-    STOP(["STOP — the plan or the spec is wrong, not the coder"])
+    STOP(["STOP — the plan or the spec is wrong, or the gate is off<br/>and another workstream owns the defect"])
     REPORT["11 · ledger.py apply → docs/deferred-work.md<br/>then final-report.md"]
     ADRW["teamlead:writer · a new ADR"]
     LEDGER["teamlead:writer · $RUN/deferred-rows.md"]

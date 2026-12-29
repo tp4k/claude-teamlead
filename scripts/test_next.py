@@ -2022,6 +2022,14 @@ def case_coordinator_fix_reverified(tmp: Path) -> None:
     check("…and it compares against the streams' baselines, not a WS-0 one",
           f"{w.run}/baseline-ws1.md" in p and "baseline-ws0" not in p, r.detail())
 
+    two = World(tmp / "two", streams=2)
+    all_approved(two)
+    two.commit("coordinator-fix: user asked for a rename")
+    r = two.step()
+    p = (r.prompts("teamlead:verifier") or [""])[0]
+    check("…every stream's, when there are several", f"{two.run}/baseline-ws1.md" in p
+          and f"{two.run}/baseline-ws2.md" in p, r.detail())
+
     w.put("verifier-fix-1.md", "# Verifier\n\nOUTCOME: PASS\n")
     w.put("mutation-fix-1.md", "MUTATION: PASS killed=1 survived=0 invalid=0 "
           "unclassified=0 not_run=0 not_applied=0\n")

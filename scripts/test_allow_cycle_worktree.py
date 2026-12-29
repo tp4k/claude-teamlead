@@ -116,6 +116,13 @@ def case_fabricated_git_files_are_not_a_worktree(tmp: Path) -> None:
     check("a pointer git itself cannot parse is not granted", enter(str(tree)),
           allow=False)
     (tree / ".git").write_text(pointer)
+    links = Path(pointer.removeprefix("gitdir: ").rstrip("\n"))
+    for name in ("commondir", "gitdir"):
+        kept = (links / name).read_text()
+        (links / name).write_text(" " + kept)
+        check(f"a `{name}` git would not resolve is not granted", enter(str(tree)),
+              allow=False)
+        (links / name).write_text(kept)
     (twin / ".git").unlink()
     (twin / ".git").symlink_to(tree / ".git")
     check("a directory whose `.git` is a symlink to a real tree's is not granted",

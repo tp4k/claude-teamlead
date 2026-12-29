@@ -67,7 +67,7 @@ git -C <worktree> log --oneline -1
 
 Confirm HEAD equals `origin/<base>`.
 
-For a tree inside `<repo>`, run `git -C <repo> check-ignore -q <worktree>`. If it is not ignored, append `/.claude/worktrees/` to `<repo>/.git/info/exclude` and say so: otherwise the primary checkout shows the tree as untracked and a broad `git add` stages it. That file is local; never edit the repository's `.gitignore` for this.
+For a tree inside `<repo>`, run `git -C <repo> check-ignore -q <worktree>`. If it is not ignored, append `/.claude/worktrees/` to `<repo>/.git/info/exclude` and say so: otherwise the primary checkout shows the tree as untracked and a broad `git add` stages it. Run `check-ignore` again: if a `.gitignore` rule still re-includes the tree, tell the user. The exclude file is local; never edit the repository's `.gitignore` for this.
 
 ## 4. Carry the ignored local config
 

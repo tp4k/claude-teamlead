@@ -1123,7 +1123,8 @@ def case_rounds_past_eleven_are_seen(tmp: Path) -> None:
           (run.round_of(1), run.round_of(11), run.round_of(2)) == (23, 40, 1),
           f"{run.round_of(1)}, {run.round_of(11)}, {run.round_of(2)}")
     odd = Run(mkrun(tmp / "odd", {"briefs/impl-ws0-r0.md": BRIEF,
-                                  "briefs/impl-ws0-r060.md": BRIEF}))
+                                  "briefs/impl-ws0-r060.md": BRIEF,
+                                  "briefs/impl-ws0-r6\u0660.md": BRIEF}))
     check("round 0 and zero-padded rounds are not rounds", odd.round_of(0) == 1,
           str(odd.round_of(0)))
     check("…and add no workstream to the roster", odd.roster == [1], str(odd.roster))

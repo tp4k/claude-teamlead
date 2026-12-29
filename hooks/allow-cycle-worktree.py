@@ -59,10 +59,10 @@ def linked_tree(tree: Path) -> bool:
         if not pointer.startswith("gitdir: "):
             return False
         admin = (tree / pointer.removeprefix("gitdir: ")).resolve()
-        common = (admin / (admin / "commondir").read_text().strip()).resolve()
+        common = (admin / (admin / "commondir").read_text().rstrip("\r\n")).resolve()
         # Relative under `worktree.useRelativePaths`, and then relative to the
         # admin dir, not to this hook's cwd; an absolute one survives the join.
-        back = (admin / (admin / "gitdir").read_text().strip()).resolve()
+        back = (admin / (admin / "gitdir").read_text().rstrip("\r\n")).resolve()
         return (
             admin.parent == common / "worktrees"
             and back == dot_git

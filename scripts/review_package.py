@@ -57,7 +57,7 @@ COMMIT_LIST_CAP = 20
 # opinion; its `## Answers` are the user's and ship separately as answers.md.
 SELF_REPORT_RE = re.compile(
     r"^(?:plan|plan-validation|final-report|questions)\.md$"
-    r"|^(?:implementer|verifier|triage)-"
+    r"|^(?:implementer|verifier|triage|gate-replan)-"
     r"|^review-r\d"
 )
 # The triage file's two lists the Codex final gate re-judges, and the file the

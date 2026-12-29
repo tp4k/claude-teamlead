@@ -2055,12 +2055,17 @@ def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
           r.detail())
     for cut in ("VERDICT: NEEDS_RE\n", "status: pending\n", "status: APPROVED\n",
                 "Verdict: APPROVED | APPROVED_WITH_NOTES | NEEDS_REWORK | STOP\n",
-                "Verdict: NEEDS_REWORK\n\nVERDICT: APPROVED\n"):
+                "Verdict: NEEDS_REWORK\n\nVERDICT: APPROVED\n",
+                "> Verdict: APPROVED\n", "Verdict: **APPROVED** | STOP\n",
+                "Verdict:\nAPPROVED\n",
+                "recommended: ship it\nVerdict: APPROVED\nVERDICT: NEEDS_REWORK\n"):
         w.put("triage-gate-r4.md", cut)
         r = w.step("--redo")
         check(f"{cut.strip()!r} is not a gate verdict",
-              r.code == 1 and not r.kinds() and "triage unfinished" in gap(w),
-              r.detail())
+              r.code == 1 and not r.kinds() and "triage unfinished" in gap(w)
+              and "replace every `VERDICT:` line" in r.out, r.detail())
+    check("an invalid gate triage logs no decision",
+          "ship it" not in w.read("decisions-log.md"), w.read("decisions-log.md"))
     w = interrupted("moved")
     reviewed = w.head()
     w.commit("coordinator: a note")
@@ -2099,16 +2104,22 @@ def case_a_rerun_gate_triage_starts_without_old_briefs(tmp: Path) -> None:
     w.step()
     w.codex_review(1)
     w.step()
-    w.gate_triage(1, "NEEDS_REWORK")
+    w.gate_triage(1, "NEEDS_REWORK", "```decision-records\n"
+                  '[{"id": "D9", "revision": 1, "action": "decline", '
+                  '"reason": "kept on purpose", "evidence": "a.py:1"}]\n```\n')
     r = w.step()
+    old = list(w.run.glob("report-history/gate-r1-*/triage-gate-r1.md"))
     check("a gate triage that wrote no brief is asked again, with its old text",
           r.kinds() == ["teamlead:triage"] and "wrote no rework brief" in r.out
-          and len(list(w.run.glob("archive/gate-r1-*/triage-gate-r1.md"))) == 1,
-          r.detail())
+          and len(old) == 1 and str(old[0]) in r.out, r.detail())
+    check("...and the decisions it recorded stay current",
+          "D9 r1: decline" in w.read("current-decisions.md"),
+          w.read("current-decisions.md"))
     w.rework_brief(1, 2)
     r = w.step("--redo")
     check("when that dies between two briefs, neither is coded and it runs again",
-          r.kinds() == ["teamlead:triage"], r.detail())
+          r.kinds() == ["teamlead:triage"]
+          and "D9 r1: decline" in w.read("current-decisions.md"), r.detail())
     w.rework_brief(1, 2)
     w.rework_brief(2, 2)
     w.gate_triage(1, "NEEDS_REWORK")

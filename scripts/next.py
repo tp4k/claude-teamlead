@@ -481,7 +481,7 @@ class Router:
 
     def log_gate_decisions(self) -> None:
         for tri in sorted(self.run.glob("triage-gate-r*.md")):
-            if verdict(tri) in LOGGED:
+            if run_state.triage_verdict(tri) in LOGGED:
                 self.log_decisions(tri)
 
     # --- commits -------------------------------------------------------------
@@ -1365,7 +1365,8 @@ class Router:
         tv = run_state.triage_verdict(tri)
         if not tv:
             raise Halt(f"{tri.name} has no valid `VERDICT:` line: decide the verdict "
-                       "yourself and append it, then call again")
+                       "yourself, replace every `VERDICT:` line in the file with "
+                       "that one (append it if there is none), then call again")
         return tv
 
     def gate_replan(self) -> Plan | None:
@@ -1464,8 +1465,9 @@ class Router:
             raise Halt(self.cap_msg(deepest))
         review = str(self.gate_record(g).get("review") or
                      self.run / "codex-gate-package")
-        # Out of the way, so that a redo which dies too is not taken for finished.
-        archive = self.run / "archive" / f"gate-r{g}-retry-{time.time_ns()}"
+        # Out of the way, so that a redo which dies too is not taken for finished,
+        # and where current_brief still reads the decisions it recorded.
+        archive = self.run / "report-history" / f"gate-r{g}-redo-{time.time_ns()}"
         archive.mkdir(parents=True)
         tri = self.run / f"triage-gate-r{g}.md"
         old = tri.rename(archive / tri.name)

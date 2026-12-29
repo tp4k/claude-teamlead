@@ -939,7 +939,8 @@ def newest_gate(r: Run) -> tuple[int, int]:
 TRIAGE_VERDICTS = ("APPROVED", "APPROVED_WITH_NOTES", "NEEDS_REWORK",
                    "NEEDS_DECISION", "STOP")
 # `Verdict: A | B | …` is the unfilled template, so a value before a `|` is none.
-TRIAGE_VERDICT = re.compile(r"^\W*verdict\W*:\W*([A-Z_]+)\b(?!\s*\|)", re.I | re.M)
+TRIAGE_VERDICT = re.compile(
+    r"^[ \t#*_`]*verdict[ \t*_`]*:[ \t*_`]*([A-Z_]+)\b(?![ \t*_`]*\|)", re.I | re.M)
 
 
 def triage_verdict(path: Path) -> str:

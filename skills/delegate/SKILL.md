@@ -137,7 +137,7 @@ For `--workflow-profile=adaptive`, read [adaptive-pilot.md](../../references/ada
     If AskUserQuestion is unavailable, state that and use numbered prose with design choices first.
     Questions block dispatch until answered. If none, no design choices and no cut remain, state go assumed, continuing; say stop to hold.
     Continue to 6b in that same turn. Plan confirmation belongs to 6d.
-    After this batch, ask only at 6d or on a halt: STOP, CANNOT_RUN, the rework cap, a scope-fence block.
+    After this batch, ask only at 6d or on a halt: STOP, CANNOT_RUN, the rework cap, a scope-fence block, a gate re-plan that changes scope.
     Take the recommendation for any other call and append it to $RUN/decisions-log.md.
 6a. Append ## Answers to questions.md when answers arrive.
     Record n. <chosen option, verbatim> or n. recommendation accepted.

@@ -163,7 +163,7 @@ For changes without reasonably testable behavior, report `tdd: NOT_APPLICABLE` w
 
 ## Where it stops for you
 
-A cycle can present four routine decisions, subject to the selected settings. Mid-run questions are for halts only (STOP, CANNOT_RUN, the rework cap, a scope-fence block); any other call takes the recommendation and appears in the final report.
+A cycle can present four routine decisions, subject to the selected settings. Mid-run questions are for halts only (STOP, CANNOT_RUN, the rework cap, a scope-fence block, a gate re-plan that changes the agreed scope); any other call takes the recommendation and appears in the final report.
 
 | # | Where | What you decide |
 | --- | --- | --- |

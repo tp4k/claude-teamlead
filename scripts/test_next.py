@@ -2001,14 +2001,17 @@ def case_the_replan_line_must_be_the_last(tmp: Path) -> None:
     gate_reworks(w, 1, 4)
     for name, text in (
             ("a quoted line", "SCOPE_CHANGE: no\n\nBut should X go?\n"),
-            ("a hedged line", "SCOPE_CHANGE: no — pending confirmation\n")):
+            ("a hedged line", "SCOPE_CHANGE: no — pending confirmation\n"),
+            ("an inline quotation", "Answer with:\n`SCOPE_CHANGE: no`\n"),
+            ("a fenced line", "Done.\n\n```\nSCOPE_CHANGE: no\n```\n"),
+            ("a line under a rule", "SCOPE_CHANGE: no\n***\n")):
         w.put("gate-replan-r4.md", text)
         r = w.step()
         check(f"{name} does not authorize the rework",
               r.code == 1 and "SCOPE_CHANGE" in r.out and not r.kinds(), r.detail())
-    w.put("gate-replan-r4.md", "Done.\n\n```\nSCOPE_CHANGE: no\n```\n")
+    w.put("gate-replan-r4.md", "Done.\n\nSCOPE_CHANGE: no\n\n")
     r = w.step()
-    check("a fenced last line does", r.kinds() == ["teamlead:implementer"], r.detail())
+    check("a bare last line does", r.kinds() == ["teamlead:implementer"], r.detail())
 
 
 def case_a_dead_gate_triage_is_rerun(tmp: Path) -> None:
@@ -2025,6 +2028,63 @@ def case_a_dead_gate_triage_is_rerun(tmp: Path) -> None:
           r.kinds() == ["teamlead:triage"]
           and "WS-1: briefs/impl-ws1-r2.md" in prompt
           and "WS-2: briefs/impl-ws2-r2.md" in prompt, r.detail())
+
+
+def case_a_half_written_gate_triage_authorizes_nothing(tmp: Path) -> None:
+    def interrupted(name: str) -> World:
+        w = World(tmp / name, cap=75)
+        all_approved(w)
+        gate_reworks(w, 1, 3)
+        w.gate_round(1, 4)
+        w.step()
+        w.codex_review(4)
+        w.step()
+        w.rework_brief(1, 5)
+        return w
+
+    def gap(w: World) -> str:
+        return str(run_state.spawn_gap(run_state.Run(w.run), "implementer"))
+
+    w = interrupted("partial")
+    w.put("triage-gate-r4.md", "# Triage — gate 4\n\n| 1 | HIGH |\n")
+    check("the spawn gate holds an implementer under a triage without a verdict",
+          "triage unfinished" in gap(w), gap(w))
+    r = w.step("--redo")
+    check("a gate triage without a verdict halts before its brief is coded",
+          r.code == 1 and "no `VERDICT:` line" in r.out and not r.kinds(), r.detail())
+    w = interrupted("moved")
+    w.commit("coordinator: a note")
+    check("the spawn gate holds an implementer when the triage file is missing",
+          "triage unfinished" in gap(w), gap(w))
+    r = w.step("--redo")
+    check("a missing gate triage is rerun although HEAD moved",
+          r.kinds() == ["teamlead:triage"], r.detail())
+    w.gate_triage(4, "NEEDS_REWORK")
+    r = w.step()
+    check("...and its rework is then re-planned", r.kinds() == ["teamlead:planner"],
+          r.detail())
+
+
+def case_no_gate_retry_past_an_open_scope_question(tmp: Path) -> None:
+    w = World(tmp, cap=75)
+    all_approved(w)
+    gate_reworks(w, 1, 4)
+    brief = w.run / "briefs" / "impl-ws1-r5.md"
+
+    def refused(state: str) -> None:
+        r = w.step("--retry-gate")
+        check(f"no gate retry {state}",
+              r.code == 1 and "unsettled" in r.out and brief.exists(), r.detail())
+
+    w.put("gate-replan-r4.md", "Which one?\n")
+    refused("while the re-plan has no routing line")
+    w.put("gate-replan-r4.md", "Drop X?\n\nSCOPE_CHANGE: yes\n")
+    refused("while the scope question is open")
+    w.put("questions.md", w.read("questions.md") + "\n## Answers\nreplan 4: drop X\n")
+    refused("before the planner has applied the answer")
+    r = w.step()
+    check("the refusals lose nothing: the planner still gets the answer",
+          r.kinds() == ["teamlead:planner"], r.detail())
 
 
 def case_no_gate_retry_under_a_replan(tmp: Path) -> None:
@@ -2784,6 +2844,8 @@ CASES = [
     case_a_half_done_sibling_needs_no_replan,
     case_the_replan_line_must_be_the_last,
     case_a_dead_gate_triage_is_rerun,
+    case_a_half_written_gate_triage_authorizes_nothing,
+    case_no_gate_retry_past_an_open_scope_question,
     case_no_gate_retry_under_a_replan,
     case_a_replan_owes_no_second_validation,
     case_a_resume_in_the_gate_loop_goes_through_next,

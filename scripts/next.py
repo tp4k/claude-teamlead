@@ -1264,6 +1264,10 @@ class Router:
                     output.exists()
                     and output.stat().st_mtime_ns > rewritten.get(str(output), 0)):
                 return still_out(output)
+        # A newer gate would hide the question this one still has open.
+        if run_state.replan_owed(self.r)[1] in ("ask", "line", "replan"):
+            raise Halt(f"Cannot retry gate while its re-plan (gate-replan-r{g}.md) is "
+                       "unsettled: call next.py without --retry-gate and finish it")
         pending: list[Path] = []
         for brief in (self.run / "briefs").glob("*-ws*-r*.md"):
             match = re.fullmatch(r"(impl|docs)-ws(\d+)-r(\d+)\.md", brief.name)
@@ -1316,10 +1320,7 @@ class Router:
         if k:
             tri = self.run / f"triage-gate-r{k}.md"
             self.require_gate_complete(self.gate_review_path(k))
-            tv = verdict(tri)
-            if not tv:
-                raise Halt(f"{tri.name} has no `VERDICT:` line: decide the verdict "
-                           "yourself and append it, then call again")
+            tv = self.gate_verdict(k)
             if tv == "STOP":
                 raise Halt(f"{tri.name} says STOP: read it and take it to the user")
             rec = self.gate_record(k)
@@ -1346,12 +1347,22 @@ class Router:
 
     def gate_triage_unfinished(self) -> Plan | None:
         """The triage of the newest gate again, if it died after writing a brief."""
-        g = max((int(n) for n in self.gates()), default=0)
-        rec = self.gate_record(g)
-        if (g <= self.last_gate_triage() or not rec.get("review")
-                or rec.get("head") != self.head()):
+        g, what = run_state.replan_owed(self.r)
+        if what != "triage":
             return None
+        self.gate_verdict(g)  # halts on a file without its verdict
         return self.gate_run(g)
+
+    def gate_verdict(self, k: int) -> str:
+        """The verdict of gate K's triage; "" when there is no triage yet."""
+        tri = self.run / f"triage-gate-r{k}.md"
+        if not tri.exists():
+            return ""
+        tv = verdict(tri)
+        if not tv:
+            raise Halt(f"{tri.name} has no `VERDICT:` line: decide the verdict "
+                       "yourself and append it, then call again")
+        return tv
 
     def gate_replan(self) -> Plan | None:
         """The planner round owed before gate K's code rework, K = 4, 8, 12, ….
@@ -1364,9 +1375,9 @@ class Router:
             return None
         out = self.run / f"gate-replan-r{k}.md"
         if what == "line":
-            raise Halt(f"{out.name} does not end in `SCOPE_CHANGE: yes` or "
-                       "`SCOPE_CHANGE: no`: read it, append the line yourself, then "
-                       "call again")
+            raise Halt(f"{out.name} does not end in a bare `SCOPE_CHANGE: yes` or "
+                       "`SCOPE_CHANGE: no` line: read it, append the line yourself, "
+                       "then call again")
         if what == "ask":
             raise Halt(f"{out.name} says the root-cause fix changes the agreed scope: "
                        "ask the user its question, append `replan "

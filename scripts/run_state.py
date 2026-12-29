@@ -937,24 +937,28 @@ def newest_gate(r: Run) -> tuple[int, int]:
 
 
 def replan_owed(r: Run) -> tuple[int, str]:
-    """(gate, what) its root-cause re-plan still needs before the rework is coded.
+    """(gate, what) the newest gate still needs before its rework is coded.
 
-    `plan`: the planner has not reported. `replan`: the user answered its scope
+    `triage`: its triage is missing or has no verdict, so a brief may be half of
+    one. The rest is the root-cause re-plan. `plan`: the planner has
+    not reported. `replan`: the user answered its scope
     question. `ask`: that question is open. `line`: the report does not end in its
     routing line. "": nothing is owed. Commits prove nothing here, since a
     coordinator-fix moves HEAD too; an implementer report newer than the gate does.
     """
     k, started = newest_gate(r)
-    if (not k or k % REPLAN_EVERY
-            or verdict(r.run / f"triage-gate-r{k}.md") != "NEEDS_REWORK"):
+    coded = any(p.stat().st_mtime_ns > started
+                for p in r.run.glob("implementer-*.md"))
+    tri = r.run / f"triage-gate-r{k}.md"
+    decided = verdict(tri) if tri.exists() else ""
+    if k and not decided:
+        return k, "" if coded else "triage"
+    if not k or k % REPLAN_EVERY or decided != "NEEDS_REWORK":
         return k, ""
     out = r.run / f"gate-replan-r{k}.md"
     if not out.exists():
-        coded = any(p.stat().st_mtime_ns > started
-                    for p in r.run.glob("implementer-*.md"))
         return k, "" if coded else "plan"
-    lines = [ln.strip(" \t*`") for ln in r.text(out.name).splitlines()]
-    last = next((ln for ln in reversed(lines) if ln), "")
+    last = r.text(out.name).rstrip().rpartition("\n")[2].rstrip()
     if last == "SCOPE_CHANGE: no":
         return k, ""
     if last != "SCOPE_CHANGE: yes":
@@ -969,7 +973,9 @@ def replan_gap(r: Run) -> tuple[int | str, str, str, bool] | None:
     k, what = replan_owed(r)
     if not what:
         return None
-    return ("10a", f"gate {k} re-plan by root cause outstanding",
+    label = ("triage unfinished" if what == "triage" else
+             "re-plan by root cause outstanding")
+    return ("10a", f"gate {k} {label}",
             f"run next.py {r.run}, which prints what it still needs", what == "ask")
 
 
